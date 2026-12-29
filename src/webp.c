@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "image.h"
+#include "predict.h"
 
 enum {
     MOST_SIDE = 16383,
@@ -149,6 +150,26 @@ uint8_t *wt_write(const uint8_t *pixels, uint32_t width, uint32_t height, uint32
         }
         tuning.literal_bits = (uint32_t)option("LITC", 10);
         coding.cache_bits = 32;
+        uint32_t tile_bits = (uint32_t)option("PTILE", 4);
+        uint32_t across = (width + (1U << tile_bits) - 1U) >> tile_bits;
+        uint32_t down = (height + (1U << tile_bits) - 1U) >> tile_bits;
+        uint8_t *modes = malloc((size_t)across * down);
+        if (option("GUESS", 1) && wt_choose_predictors(p, width, height, tile_bits, modes) > 0U) {
+            wt_bits_put(&b, 1U | (tile_bits - 2U) << 3U, 6);
+            uint32_t *map = malloc(((size_t)across * down + 8U) * sizeof *map);
+            for (uint32_t t = 0; t < across * down; ++t) {
+                map[t] = 0xFF000000U | (uint32_t)modes[t] << 8U;
+            }
+            wt_steps found = wt_find(map, across, down, (wt_tuning){3, 4, 4, 1});
+            wt_write_image(&b, map, across, down, found, (wt_coding){0, 1, 0});
+            free(found.at);
+            free(map);
+            uint32_t *left = malloc(((size_t)count + 16U) * 4U);
+            wt_predict(p, width, height, tile_bits, modes, left);
+            free(p);
+            p = left;
+        }
+        free(modes);
         tuning.key_pixels = 2;
     }
     wt_bits_put(&b, 0, 1);
