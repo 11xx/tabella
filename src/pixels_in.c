@@ -62,6 +62,12 @@ static inline void copy_pixels(uint8_t *to, uint32_t distance, uint32_t count, u
     size_t left = (size_t)count * bytes;
     size_t apart = (size_t)distance * bytes;
     const uint8_t *from = to - apart;
+    if (apart >= 32U && (size_t)(end - to) >= left + 32U) {
+        for (const uint8_t *stop = to + left; to < stop; to += 32, from += 32) {
+            memcpy(to, from, 32);
+        }
+        return;
+    }
     if (apart >= 16U && (size_t)(end - to) >= left + 16U) {
         for (const uint8_t *stop = to + left; to < stop; to += 16, from += 16) {
             memcpy(to, from, 16);
@@ -119,6 +125,21 @@ static inline bool goes_on(const uint8_t *p, uint32_t bytes) {
 #endif
 }
 
+/* The same for 64 bytes. */
+static inline bool goes_on_long(const uint8_t *p, uint32_t bytes) {
+#if WT_X86
+    __m128i all = _mm_set1_epi8(-1);
+    for (uint32_t i = 0; i < 64U; i += 16U) {
+        const __m128i a = _mm_loadu_si128((const __m128i *)(const void *)(p + i));
+        const __m128i b = _mm_loadu_si128((const __m128i *)(const void *)(p + i - bytes));
+        all = _mm_and_si128(all, _mm_cmpeq_epi8(a, b));
+    }
+    return _mm_movemask_epi8(all) == 0xFFFF;
+#else
+    return memcmp(p, p - bytes, 64) == 0;
+#endif
+}
+
 static inline uint32_t slot_of(uint32_t pixel, uint32_t shift) {
     return pixel * 0x1e35a7bdU >> shift;
 }
@@ -163,6 +184,9 @@ static inline void remember_painted(uint32_t *cache, uint32_t shift, const wt_pa
     remember_stored(cache, shift, paint, p, bytes);
     uint32_t i = 1;
     for (; (count - i) * bytes >= 16U; i += each) {
+        while ((count - i) * bytes >= 64U + 16U && goes_on_long(p + (size_t)i * bytes, bytes)) {
+            i += 64U / bytes;
+        }
         if (goes_on(p + (size_t)i * bytes, bytes)) {
             continue;
         }

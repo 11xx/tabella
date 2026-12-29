@@ -1,16 +1,49 @@
-# webp-trial
+# webptrial
 
-A trial: can lossless WebP be written much faster at nearly the size of libwebp's level 6? It writes 8-bit RGB and RGBA on one thread and needs AVX2. It is not a library yet: memory that runs out is not handled, and there is no reader.
+Saves screenshots as lossless WebP about eight times faster than libwebp, at nearly the same size.
 
-    make try && ./try -n 5 picture.tpic     write, read back with libwebp, compare
-    make random && ./random 0 1000          the same with random pictures, under sanitizers
-    make race && ./race 5 pictures          turns with libwebp and titellus
-    ./score.py                              all tuning pictures of titellus, compared with kept results
+Lossless WebP opens in every browser and makes small files, but libwebp needs a while to write them. Its fastest level is quicker and gives up most of what makes the format worth it. This library doesn't make you choose:
 
-How it works:
+| 25 screens, documents, maps and photos | Size | Save | Open |
+|---|---:|---:|---:|
+| webptrial, 8 threads | 184 kB | 11.9 ms | 6.3 ms |
+| webptrial, 1 thread | 184 kB | 21.6 ms | 6.2 ms |
+| libwebp, level 6 | 179 kB | 163.9 ms | 6.5 ms |
+| libwebp, level 0 | 593 kB | 37.4 ms | 15.3 ms |
 
-- Bits mark the pixels that equal the one to the left or the one above. Everything after that visits only places where something changes.
-- Copies are looked for where an edge begins, among the last four places with the same four pixels (two in pictures of many colours). A copy grows in both directions and may swallow whole steps before it.
-- Pictures of up to 256 colours are written by index. The table never has fewer than 17 entries, since readers would pack pixels otherwise.
-- In other pictures, tiles of 32 by 32 in which few pixels equal a neighbour are guessed from their neighbours. The rest stay as they are.
-- Tiles are sorted into at most 24 groups by a few counts, and groups are joined while that saves bits. Each has its own codes.
+You get a normal `.webp` file, and every pixel comes back exactly. These are averages, each call in a new process. Photos open 1.5 times faster than with libwebp, and pages of code a little slower. Photos and maps come out 8 to 12% larger than at level 6.
+
+If the programs you use can open JPEG XL, use [titellus](https://github.com/11xx/titellus) instead. Its files are a quarter smaller, and it is more than twice as fast.
+
+## Install
+
+```sh
+make && make install
+```
+
+Everything goes into `~/.local`. Set `PREFIX` to install somewhere else.
+
+You need a C11 compiler and GNU Make. [The header](include/webptrial.h) explains the library, and `pkg-config --static --cflags --libs webptrial` says how to link it:
+
+```c
+webptrial_picture picture = {pixels, stride, width, height, WEBPTRIAL_BGRX};
+uint8_t *file;
+size_t size;
+webptrial_write(&picture, NULL, &file, &size);
+```
+
+## Before you rely on it
+
+This is a research preview.
+
+- It is lossless only, and won't open lossy or animated WebP files.
+- No side can be longer than 16,383 pixels. That is a limit of WebP.
+- It doesn't write colour profiles yet. When it opens a file, it says whether there is one.
+- Its files are checked pixel by pixel with libwebp and FFmpeg. The reader has been given broken files and fuzzed, but nobody else has reviewed it.
+- It is fastest on x86 processors with AVX2. Elsewhere it is plain C, which writes the same files but has only been tested on x86.
+
+[How it works](docs/how-it-works.md).
+
+## Licence
+
+Public domain, under the [Unlicense](UNLICENSE).
