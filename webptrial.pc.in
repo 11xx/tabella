@@ -1,0 +1,11 @@
+prefix=@PREFIX@
+exec_prefix=${prefix}
+libdir=@LIBDIR@
+includedir=@INCLUDEDIR@
+
+Name: webptrial
+Description: Writes and reads lossless WebP pictures, made for screens
+Version: @VERSION@
+Libs: -L${libdir} -lwebptrial
+Libs.private: -pthread -lm
+Cflags: -I${includedir}

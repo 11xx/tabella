@@ -1,5 +1,6 @@
 /* random first count [folder]: writes random pictures, and reads them back with libwebp and with this library, which
  * also reads what libwebp writes of them. */
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -119,9 +120,18 @@ static uint8_t *write_theirs(const uint8_t *p, uint32_t w, uint32_t h, uint32_t 
     return to.mem;
 }
 
+/* Sums up all files, so that builds can be compared by what they print. */
+static uint64_t sum_up(uint64_t sum, const uint8_t *file, size_t size) {
+    for (size_t i = 0; i < size; ++i) {
+        sum = (sum ^ file[i]) * UINT64_C(0x100000001B3);
+    }
+    return sum;
+}
+
 int main(int argc, char **argv) {
     uint32_t first = argc > 1 ? (uint32_t)atoi(argv[1]) : 0;
     uint32_t count = argc > 2 ? (uint32_t)atoi(argv[2]) : 1000;
+    uint64_t sum = UINT64_C(0xCBF29CE484222325);
     for (uint32_t s = first; s < first + count; ++s) {
         state = s * UINT64_C(0x9E3779B97F4A7C15) + 1U;
         any(2);
@@ -152,6 +162,7 @@ int main(int argc, char **argv) {
             return 1;
         }
         webptrial_free(other);
+        sum = sum_up(sum, file, size);
         int rw = 0;
         int rh = 0;
         uint8_t *back = n == 4U ? WebPDecodeRGBA(file, size, &rw, &rh) : WebPDecodeRGB(file, size, &rw, &rh);
@@ -181,6 +192,6 @@ int main(int argc, char **argv) {
         free(file);
         free(p);
     }
-    printf("%u pictures from %u: all the same\n", count, first);
+    printf("%u pictures from %u: all the same, sum %016" PRIx64 "\n", count, first, sum);
     return 0;
 }
