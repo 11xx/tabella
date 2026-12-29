@@ -15,7 +15,7 @@ enum {
     MOST_DISTANCE = (1 << 20) - WT_NEAR_CODES,
     KEYED = 4, /* pixels that a key may look at */
     LAZY = 64, /* a shorter copy has to be better than the one that begins a pixel later */
-    DENSE = 48, /* edges in a word of marks, from which on only some are remembered */
+    DENSE = 48, /* edges in a word of marks, from which on only some are remembered in a noisy picture */
     /* Misses in a row, as a power of two, that make each step longer by a pixel, and the most that it is longer. */
     PATIENCE = 5,
     STRIDE = 8,
@@ -95,7 +95,7 @@ static inline void remember(const finder *f, wt_memory *m, uint32_t end) {
     while (i < end) {
         const uint32_t base = i & ~63U;
         uint64_t edges = ~f->left[i / 64U];
-        if (__builtin_popcountll(edges) >= DENSE) {
+        if (f->s->is_noisy && __builtin_popcountll(edges) >= DENSE) {
             edges &= UINT64_C(0x0101010101010101);
         }
         edges &= UINT64_MAX << (i & 63U);

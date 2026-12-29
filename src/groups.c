@@ -12,7 +12,7 @@
 
 enum {
     ROUNDS = 4,
-    SAMPLED = 4, /* one tile of so many counts in all rounds but the last */
+    SAMPLED = 2, /* one tile of so many counts in all rounds but the last */
     CHUNK = 512, /* tiles that a thread takes at a time */
     LOGS = 256,
 };
