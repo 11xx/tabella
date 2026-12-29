@@ -5,8 +5,7 @@
 #include <time.h>
 #include <webp/decode.h>
 
-#include "../include/webptrial.h"
-#include "webp.h"
+#include "webptrial.h"
 
 static double now(void) {
     struct timespec t;
@@ -22,6 +21,7 @@ int main(int argc, char **argv) {
         first = 3;
     }
     int bad = 0;
+    webptrial_options options = {.threads = getenv("THREADS") != NULL ? (uint32_t)atoi(getenv("THREADS")) : 1U};
     for (int a = first; a < argc; ++a) {
         FILE *f = fopen(argv[a], "rb");
         uint32_t head[4];
@@ -40,13 +40,21 @@ int main(int argc, char **argv) {
         for (int r = 0; r < rounds; ++r) {
             free(file);
             double t = now();
-            file = wt_write(pixels, head[1], head[2], head[3], &size);
+            webptrial_picture picture = {
+                .pixels = pixels,
+                .stride = (size_t)head[1] * head[3],
+                .width = head[1],
+                .height = head[2],
+                .layout = head[3] == 4U ? WEBPTRIAL_RGBA : WEBPTRIAL_RGB,
+            };
+            file = NULL;
+            webptrial_write(&picture, &options, &file, &size);
             t = now() - t;
             least = t < least ? t : least;
         }
         const char *name = strrchr(argv[a], '/') != NULL ? strrchr(argv[a], '/') + 1 : argv[a];
         if (file == NULL) {
-            printf("%s\t0\t0\tunsupported\t0\n", name);
+            printf("%s\t0\t0\tunsupported\t0\t0\n", name);
             continue;
         }
         int w = 0;

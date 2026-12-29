@@ -18,13 +18,13 @@ for f in ['rivals-tune-again.tsv', 'rivals-tune-fast.tsv', 'rivals-tune-slow.tsv
 lines = [l.split('\t') for l in open(base + 'tune-list.txt').read().split('\n') if l]
 kind = {os.path.basename(p): k.strip() for p, k in lines}
 def run(p):
-    return subprocess.run([os.path.dirname(os.path.abspath(__file__)) + '/' + env.get('TRY', 'try'), '-n', env.get('N', '4') if timed else '1', p], env=env, capture_output=True, text=True).stdout.strip().split('\t')
+    return subprocess.run([os.path.dirname(os.path.abspath(__file__)) + '/' + env.get('TRY', 'build/tests/try'), '-n', env.get('N', '4') if timed else '1', p], env=env, capture_output=True, text=True).stdout.strip().split('\t')
 with cf.ThreadPoolExecutor(1 if timed else 8) as ex: rows = list(ex.map(run, [p for p, _ in lines]))
 gm = lambda v: math.exp(sum(map(math.log, v)) / len(v)) if v else float('nan')
 S = {}
 for r in rows:
     if len(r) < 5: print('FAILED', r); continue
-    n, size, ms, ok, rd = r[0], int(r[1]), float(r[2]), r[3], float(r[4])
+    n, size, ms, ok, rd = r[0], int(r[1]), float(r[2]), r[3], float(r[5])
     if ok == 'unsupported': continue
     if ok != 'same': print('BAD', r)
     w = R.get(('webp-z6@1', n)); m0 = R.get(('zenwebp-m0@1', n)); t = R['titellus@1', n]

@@ -9,7 +9,7 @@
 #include <webp/decode.h>
 #include <webp/encode.h>
 
-#include "../src/webp.h"
+#include "webptrial.h"
 
 typedef struct result {
     double write, read;

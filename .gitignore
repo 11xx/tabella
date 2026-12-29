@@ -1,5 +1,2 @@
-try
-*.webp
-random
-race
-time_read
+build/
+__pycache__/

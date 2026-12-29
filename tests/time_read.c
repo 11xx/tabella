@@ -4,7 +4,7 @@
 #include <time.h>
 #include <webp/decode.h>
 
-#include "../include/webptrial.h"
+#include "webptrial.h"
 
 static double now(void) {
     struct timespec t;
