@@ -1,9 +1,12 @@
-/* random first count [folder]: writes random pictures and reads them back with libwebp. */
+/* random first count [folder]: writes random pictures, and reads them back with libwebp and with this library, which
+ * also reads what libwebp writes of them. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <webp/decode.h>
+#include <webp/encode.h>
 
+#include "../include/webptrial.h"
 #include "../src/webp.h"
 
 static uint64_t state;
@@ -68,6 +71,55 @@ static void draw(uint8_t *p, uint32_t w, uint32_t h, uint32_t n) {
     free(set);
 }
 
+/* Whether this library reads the same pixels as libwebp, in a layout and a stride of its choice. */
+static int reads_same(const uint8_t *file, size_t size) {
+    int w = 0;
+    int h = 0;
+    uint8_t *theirs = WebPDecodeRGBA(file, size, &w, &h);
+    if (theirs == NULL) {
+        return 0;
+    }
+    webptrial_layout layout = (webptrial_layout)any(6);
+    uint32_t bytes = layout == WEBPTRIAL_RGB || layout == WEBPTRIAL_BGR ? 3U : 4U;
+    int is_blue_first = layout >= WEBPTRIAL_BGRA;
+    int has_alpha = layout == WEBPTRIAL_RGBA || layout == WEBPTRIAL_BGRA;
+    size_t stride = (size_t)w * bytes + (any(2) != 0U ? 0U : any(9));
+    uint8_t *mine = malloc(stride * (size_t)(h - 1) + (size_t)w * bytes);
+    int same = webptrial_read(file, size, NULL, layout, mine, stride) == WEBPTRIAL_OK;
+    for (int y = 0; same && y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const uint8_t *a = theirs + ((size_t)y * (size_t)w + (size_t)x) * 4U;
+            const uint8_t *b = mine + (size_t)y * stride + (size_t)x * bytes;
+            same = same && a[0] == b[is_blue_first ? 2 : 0] && a[1] == b[1] && a[2] == b[is_blue_first ? 0 : 2] &&
+                   (bytes == 3U || b[3] == (has_alpha ? a[3] : 255));
+        }
+    }
+    free(mine);
+    WebPFree(theirs);
+    return same;
+}
+
+static uint8_t *write_theirs(const uint8_t *p, uint32_t w, uint32_t h, uint32_t n, size_t *size) {
+    WebPConfig c;
+    WebPPicture a;
+    WebPMemoryWriter to;
+    WebPConfigInit(&c);
+    WebPConfigLosslessPreset(&c, (int)any(10));
+    c.exact = 1;
+    WebPPictureInit(&a);
+    a.use_argb = 1;
+    a.width = (int)w;
+    a.height = (int)h;
+    WebPMemoryWriterInit(&to);
+    a.writer = WebPMemoryWrite;
+    a.custom_ptr = &to;
+    (n == 4U ? WebPPictureImportRGBA : WebPPictureImportRGB)(&a, p, (int)(w * n));
+    WebPEncode(&c, &a);
+    WebPPictureFree(&a);
+    *size = to.size;
+    return to.mem;
+}
+
 int main(int argc, char **argv) {
     uint32_t first = argc > 1 ? (uint32_t)atoi(argv[1]) : 0;
     uint32_t count = argc > 2 ? (uint32_t)atoi(argv[2]) : 1000;
@@ -97,6 +149,13 @@ int main(int argc, char **argv) {
             printf("picture %u: %ux%ux%u %s\n", s, w, h, n, back == NULL ? "unreadable" : "wrong");
             return 1;
         }
+        size_t their_size = 0;
+        uint8_t *theirs = write_theirs(p, w, h, n, &their_size);
+        if (!reads_same(file, size) || !reads_same(theirs, their_size)) {
+            printf("picture %u: %ux%ux%u: read wrongly\n", s, w, h, n);
+            return 1;
+        }
+        WebPFree(theirs);
         if (argc > 3) {
             char path[4096];
             snprintf(path, sizeof path, "%s/%u.webp", argv[3], s);

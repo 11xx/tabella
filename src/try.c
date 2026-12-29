@@ -5,6 +5,7 @@
 #include <time.h>
 #include <webp/decode.h>
 
+#include "../include/webptrial.h"
 #include "webp.h"
 
 static double now(void) {
@@ -61,7 +62,7 @@ int main(int argc, char **argv) {
         }
         int same = back != NULL && (uint32_t)w == head[1] && (uint32_t)h == head[2] && memcmp(back, pixels, bytes) == 0;
         bad += !same;
-        printf("%s\t%zu\t%.2f\t%s\t%.2f\n", name, size, least,
+        printf("%s\t%zu\t%.2f\t%s\t%.2f", name, size, least,
                same           ? "same"
                : back == NULL ? "UNREADABLE"
                               : "WRONG",
@@ -75,6 +76,20 @@ int main(int argc, char **argv) {
             fclose(o);
         }
         WebPFree(back);
+        double mine = 1e9;
+        for (int r = 0; r < rounds; ++r) {
+            uint8_t *b = NULL;
+            double t = now();
+            webptrial_status st = webptrial_read_new(file, size, NULL, head[3] == 4U ? WEBPTRIAL_RGBA : WEBPTRIAL_RGB, &b, NULL);
+            t = now() - t;
+            mine = t < mine ? t : mine;
+            if (st != WEBPTRIAL_OK || memcmp(b, pixels, bytes) != 0) {
+                printf("OWN READER WRONG\n");
+                bad = 1;
+            }
+            free(b);
+        }
+        printf("\t%.2f\n", mine);
         free(file);
         free(pixels);
     }
