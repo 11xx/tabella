@@ -10,3 +10,5 @@ TITELLUS ?= $(HOME)/code/titellus
 TITELLUS_LIB ?= $(HOME)/.cache/webp-trial/titellus/libtitellus.a
 race: tests/race.c $(LIB) $(wildcard src/*.h)
 	$(CC) $(CFLAGS) $(WARN) -I$(TITELLUS)/include tests/race.c $(LIB) $(TITELLUS_LIB) -o $@ -lwebp -lm -pthread
+time_read: tests/time_read.c $(LIB) $(wildcard src/*.h)
+	$(CC) $(CFLAGS) $(WARN) tests/time_read.c $(LIB) -o $@ -lwebp -lm

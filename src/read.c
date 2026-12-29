@@ -146,7 +146,7 @@ static wt_result read_small(reader *r, uint32_t width, uint32_t height, uint32_t
     wt_stream s = {.width = width, .height = height, .groups = {.most = r->memory}};
     wt_result result = read_cache_bits(r, &s.cache_bits);
     if (result == WT_FINE) {
-        result = wt_groups_read(&s.groups, &r->in, 1, s.cache_bits);
+        result = wt_groups_read(&s.groups, &r->in, 1, s.cache_bits, width * height);
     }
     if (result == WT_FINE) {
         *out = take_words(r, (size_t)width * height);
@@ -231,7 +231,7 @@ static wt_result read_stream(reader *r, wt_stream *s, uint32_t **tiles) {
     }
     if (result == WT_FINE) {
         s->groups.most = r->memory;
-        result = wt_groups_read(&s->groups, &r->in, groups, s->cache_bits);
+        result = wt_groups_read(&s->groups, &r->in, groups, s->cache_bits, s->width * s->height);
     }
     return result;
 }
@@ -245,12 +245,28 @@ typedef struct target {
     bool is_opaque;
 } target;
 
-/* Whether each pixel can be stored for good as soon as it is read, so that copies are made among stored ones. */
-static bool is_direct(const reader *r, const wt_stream *s) {
+/* Whether no code has another alpha than 255. */
+static bool is_solid(const wt_groups *g) {
+    for (uint32_t i = 0; i < g->count; ++i) {
+        const wt_table t = g->at[i].alpha;
+        if (t.mask != 0U || g->entries[t.first] >> 16U != 255U) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/*
+ * Whether each pixel can be stored for good as soon as it is read, so that copies are made among stored ones. A cache
+ * needs coded pixels, which have to follow from the stored ones.
+ */
+static bool is_direct(const reader *r, const wt_stream *s, const target *t) {
     const wt_changes *c = &r->changes;
-    return s->cache_bits == 0U &&
-           (c->count == 0U || (c->count == 1U && (c->at[0].kind == WT_GREEN ||
-                                                  (c->at[0].kind == WT_COLOURS && c->at[0].bits == 0U))));
+    if (c->count > 1U || (c->count == 1U && c->at[0].kind != WT_GREEN &&
+                          (c->at[0].kind != WT_COLOURS || c->at[0].bits != 0U || s->cache_bits != 0U))) {
+        return false;
+    }
+    return s->cache_bits == 0U || !t->is_opaque || is_solid(&s->groups);
 }
 
 static wt_result read_directly(reader *r, const wt_stream *s, const target *t) {
@@ -263,6 +279,7 @@ static wt_result read_directly(reader *r, const wt_stream *s, const target *t) {
         .alpha_at = t->is_opaque ? 32 : 24,
         .always = t->is_opaque ? 0xFF000000U : 0U,
     };
+    memset(r->cache, 0, sizeof r->cache);
     uint32_t colours[256];
     if (r->changes.count == 1U && r->changes.at[0].kind == WT_COLOURS) {
         paint.adds_green = false;
@@ -273,7 +290,7 @@ static wt_result read_directly(reader *r, const wt_stream *s, const target *t) {
     }
     const size_t row = (size_t)t->width * t->bytes;
     if (t->stride == row) {
-        return wt_read_painted(&r->in, s, &paint, t->pixels);
+        return wt_read_painted(&r->in, s, &paint, r->cache, t->pixels);
     }
     if (row * t->height > r->memory) {
         return WT_FULL;
@@ -282,7 +299,7 @@ static wt_result read_directly(reader *r, const wt_stream *s, const target *t) {
     if (whole == NULL) {
         return WT_FULL;
     }
-    const wt_result result = wt_read_painted(&r->in, s, &paint, whole);
+    const wt_result result = wt_read_painted(&r->in, s, &paint, r->cache, whole);
     for (uint32_t y = 0; result == WT_FINE && y < t->height; ++y) {
         memcpy(t->pixels + y * t->stride, whole + y * row, row);
     }
@@ -330,7 +347,7 @@ static webptrial_status read_picture(const chunks *c, const webptrial_info *info
         result = read_stream(r, &s, &tiles);
     }
     if (result == WT_FINE) {
-        result = is_direct(r, &s) ? read_directly(r, &s, t) : read_and_restore(r, &s, t);
+        result = is_direct(r, &s, t) ? read_directly(r, &s, t) : read_and_restore(r, &s, t);
     }
     const bool is_over = wt_in_is_over(&r->in);
     wt_groups_free(&s.groups);

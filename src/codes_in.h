@@ -12,6 +12,7 @@ enum {
     WT_FIRST_LENGTH = 256,
     WT_FIRST_CACHED = WT_FIRST_LENGTH + WT_LENGTH_SYMBOLS,
     WT_MOST_CACHE_BITS = 11,
+    WT_PAIR_BITS = 11,
 };
 
 typedef enum wt_result {
@@ -35,6 +36,11 @@ typedef struct wt_group {
     wt_table green, red, blue, alpha, distance;
     bool is_green_only; /* red, blue and alpha are always those of rest */
     uint32_t rest;
+    /*
+     * Red and blue at once by the bits that begin them, or null: both as they stand in a pixel, and at the bottom of
+     * green how many bits to drop, or 0 when the table does not look that far. Alpha comes from rest then.
+     */
+    uint32_t *pairs;
 } wt_group;
 
 typedef struct wt_groups {
@@ -45,8 +51,8 @@ typedef struct wt_groups {
     size_t most; /* bytes */
 } wt_groups;
 
-/* Reads the codes of count groups. The caller frees them in any case. */
-wt_result wt_groups_read(wt_groups *g, wt_in *in, uint32_t count, uint32_t cache_bits);
+/* Reads the codes of count groups for so many pixels. The caller frees them in any case. */
+wt_result wt_groups_read(wt_groups *g, wt_in *in, uint32_t count, uint32_t cache_bits, uint32_t pixels);
 void wt_groups_free(wt_groups *g);
 
 /* Takes a symbol of up to 15 bits, which have to be there. */

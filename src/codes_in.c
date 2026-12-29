@@ -8,6 +8,7 @@ enum {
     MOST_ROOT = 10,
     CODE_LENGTHS = 19,
     MOST_SYMBOLS = WT_FIRST_CACHED + (1 << WT_MOST_CACHE_BITS),
+    LEAST_PAIRED = 1 << 12, /* pixels */
     MOST_ENTRIES = 1 << (MOST_BITS + 1), /* of a table: its root, and up to 32 for each of those entries */
 };
 
@@ -176,7 +177,43 @@ static wt_result read_code(wt_groups *g, wt_in *in, uint32_t symbols, wt_table *
     return wt_in_is_over(in) ? WT_BROKEN : build(g, lengths, symbols, out);
 }
 
-wt_result wt_groups_read(wt_groups *g, wt_in *in, uint32_t count, uint32_t cache_bits) {
+/* The symbol that bits begin with, and its length, or a length over most when they are too few to tell. */
+static uint32_t look_up(const uint32_t *entries, wt_table t, uint32_t bits, uint32_t *length) {
+    const uint32_t *table = entries + t.first;
+    uint32_t e = table[bits & t.mask];
+    const uint32_t deeper = e >> 8U & 255U;
+    if (deeper != 0U) {
+        e = table[(e >> 16U) + (bits >> t.root & ((1U << deeper) - 1U))];
+    }
+    *length = e & 255U;
+    return e >> 16U;
+}
+
+/* Builds the table for red and blue together where there are enough pixels to pay for it. */
+static void build_pairs(const uint32_t *entries, wt_group *g, uint32_t pixels) {
+    if (pixels < LEAST_PAIRED || g->is_green_only || g->alpha.mask != 0U) {
+        return;
+    }
+    uint32_t *pairs = calloc((size_t)1 << WT_PAIR_BITS, sizeof *pairs);
+    if (pairs == NULL) {
+        return; /* it goes without */
+    }
+    for (uint32_t i = 0; i < 1U << WT_PAIR_BITS; ++i) {
+        uint32_t red_bits;
+        uint32_t blue_bits;
+        const uint32_t red = look_up(entries, g->red, i, &red_bits);
+        if (red_bits < WT_PAIR_BITS) {
+            const uint32_t blue = look_up(entries, g->blue, i >> red_bits, &blue_bits);
+            if (red_bits + blue_bits <= WT_PAIR_BITS) {
+                pairs[i] = red << 16U | blue | (red_bits + blue_bits) << 8U;
+            }
+        }
+    }
+    g->rest = entries[g->alpha.first] >> 16U << 24U;
+    g->pairs = pairs;
+}
+
+wt_result wt_groups_read(wt_groups *g, wt_in *in, uint32_t count, uint32_t cache_bits, uint32_t pixels) {
     if (count > g->most / sizeof *g->at) {
         return WT_FULL;
     }
@@ -201,11 +238,15 @@ wt_result wt_groups_read(wt_groups *g, wt_in *in, uint32_t count, uint32_t cache
             o->rest = (g->entries[o->red.first] >> 16U) << 16U | g->entries[o->blue.first] >> 16U |
                       (g->entries[o->alpha.first] >> 16U) << 24U;
         }
+        build_pairs(g->entries, o, pixels / count);
     }
     return WT_FINE;
 }
 
 void wt_groups_free(wt_groups *g) {
+    for (uint32_t i = 0; i < g->count; ++i) {
+        free(g->at[i].pairs);
+    }
     free(g->at);
     free(g->entries);
     *g = (wt_groups){0};

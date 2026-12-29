@@ -2,7 +2,12 @@
 
 #include <string.h>
 
+#include "cpu.h"
 #include "near.h"
+
+#if WT_X86
+#include <emmintrin.h>
+#endif
 
 /* The end of a length or a distance: its symbol says how many bits follow. */
 static inline uint32_t take_value(wt_in *in, uint32_t symbol) {
@@ -34,6 +39,14 @@ static inline void take_copy(wt_in *in, const uint32_t *entries, const wt_group 
 static inline uint32_t take_rest(wt_in *in, const uint32_t *entries, const wt_group *g, uint32_t green) {
     if (g->is_green_only) {
         return g->rest | green << 8U;
+    }
+    if (g->pairs != NULL) {
+        const uint32_t pair = g->pairs[in->held & ((1U << WT_PAIR_BITS) - 1U)];
+        const uint32_t bits = pair >> 8U & 255U;
+        if (__builtin_expect(bits != 0U, 1)) {
+            wt_in_drop(in, bits);
+            return g->rest | (pair & 0x00FF00FFU) | green << 8U;
+        }
     }
     const uint32_t red = wt_take_symbol(in, entries, g->red);
     const uint32_t blue = wt_take_symbol(in, entries, g->blue);
@@ -95,24 +108,79 @@ static inline uint32_t stay_at(const wt_stream *s, place p) {
     return (in_tile < s->width - p.x) ? in_tile : s->width - p.x;
 }
 
+/* Whether the 16 bytes from p on are those that begin a pixel before. */
+static inline bool goes_on(const uint8_t *p, uint32_t bytes) {
+#if WT_X86
+    const __m128i a = _mm_loadu_si128((const __m128i *)(const void *)p);
+    const __m128i b = _mm_loadu_si128((const __m128i *)(const void *)(p - bytes));
+    return _mm_movemask_epi8(_mm_cmpeq_epi8(a, b)) == 0xFFFF;
+#else
+    return memcmp(p, p - bytes, 16) == 0;
+#endif
+}
+
+static inline uint32_t slot_of(uint32_t pixel, uint32_t shift) {
+    return pixel * 0x1e35a7bdU >> shift;
+}
+
+/*
+ * Puts pixels that were copied into the cache, but for stretches that repeat the pixel before. Whether single ones do
+ * is not asked, as putting them there costs less than a wrong guess about the answer.
+ */
 static inline void remember(uint32_t *cache, uint32_t shift, const uint32_t *p, uint32_t count) {
-    uint32_t before = p[0];
-    cache[before * 0x1e35a7bdU >> shift] = before;
-    for (uint32_t i = 1; i < count; ++i) {
-        if (p[i] != before) {
-            before = p[i];
-            cache[before * 0x1e35a7bdU >> shift] = before;
+    cache[slot_of(p[0], shift)] = p[0];
+    uint32_t i = 1;
+    for (; i + 8U <= count; i += 8U) {
+        if (goes_on((const uint8_t *)(const void *)(p + i), 4) && goes_on((const uint8_t *)(const void *)(p + i + 4), 4)) {
+            continue;
         }
+        for (uint32_t k = i; k < i + 8U; ++k) {
+            cache[slot_of(p[k], shift)] = p[k];
+        }
+    }
+    for (; i < count; ++i) {
+        cache[slot_of(p[i], shift)] = p[i];
     }
 }
 
-wt_result wt_read_pixels(wt_in *stream, const wt_stream *s, uint32_t *cache, uint32_t *done, uint32_t most,
-                         uint32_t *out) {
+static inline void remember_stored(uint32_t *cache, uint32_t shift, const wt_paint *paint, const uint8_t *p,
+                                   uint32_t bytes) {
+    uint32_t stored;
+    if (bytes == 4U) {
+        memcpy(&stored, p, 4);
+    } else { /* the byte before is there for sure, the one behind is not */
+        memcpy(&stored, p - 1, 4);
+        stored = stored >> 8U | paint->always;
+    }
+    cache[slot_of(wt_paint_undo(paint, stored), shift)] = stored;
+}
+
+/* The same for stored pixels, of which there is one before p. The cache has them as they are stored. */
+static inline void remember_painted(uint32_t *cache, uint32_t shift, const wt_paint *paint, const uint8_t *p,
+                                    uint32_t count, uint32_t bytes) {
+    const uint32_t each = 16U / bytes;
+    remember_stored(cache, shift, paint, p, bytes);
+    uint32_t i = 1;
+    for (; (count - i) * bytes >= 16U; i += each) {
+        if (goes_on(p + (size_t)i * bytes, bytes)) {
+            continue;
+        }
+        for (uint32_t k = i; k < i + each; ++k) {
+            remember_stored(cache, shift, paint, p + (size_t)k * bytes, bytes);
+        }
+    }
+    for (; i < count; ++i) {
+        remember_stored(cache, shift, paint, p + (size_t)i * bytes, bytes);
+    }
+}
+
+static inline __attribute__((always_inline)) wt_result read_pixels(wt_in *stream, const wt_stream *s, uint32_t *cache,
+                                                                   uint32_t *done, uint32_t most, uint32_t *out,
+                                                                   bool has_cache) {
     wt_in in = *stream;
     const uint32_t *entries = s->groups.entries;
     const uint32_t size = s->width * s->height;
     const uint32_t shift = 32U - s->cache_bits;
-    const bool has_cache = s->cache_bits != 0U;
     uint32_t i = *done;
     place p = {.x = i % s->width, .y = i / s->width};
     while (i < most) {
@@ -127,7 +195,7 @@ wt_result wt_read_pixels(wt_in *stream, const wt_stream *s, uint32_t *cache, uin
                 const uint32_t pixel = take_rest(&in, entries, g, symbol);
                 out[i++] = pixel;
                 if (has_cache) {
-                    cache[pixel * 0x1e35a7bdU >> shift] = pixel;
+                    cache[slot_of(pixel, shift)] = pixel;
                 }
             } else if (symbol >= WT_FIRST_CACHED) {
                 out[i++] = cache[symbol - WT_FIRST_CACHED];
@@ -158,11 +226,12 @@ wt_result wt_read_pixels(wt_in *stream, const wt_stream *s, uint32_t *cache, uin
 }
 
 static inline __attribute__((always_inline)) wt_result read_painted(wt_in *stream, const wt_stream *s,
-                                                                    const wt_paint *paint, uint8_t *out,
-                                                                    uint32_t bytes) {
+                                                                    const wt_paint *paint, uint32_t *cache,
+                                                                    uint8_t *out, uint32_t bytes, bool has_cache) {
     wt_in in = *stream;
     const uint32_t *entries = s->groups.entries;
     const uint32_t size = s->width * s->height;
+    const uint32_t shift = 32U - s->cache_bits;
     const uint8_t *end = out + (size_t)size * bytes;
     uint32_t i = 0;
     place p = {0};
@@ -175,13 +244,18 @@ static inline __attribute__((always_inline)) wt_result read_painted(wt_in *strea
         while (i < stop) {
             wt_in_refill(&in);
             const uint32_t symbol = wt_take_symbol(&in, entries, g->green);
-            if (symbol < WT_FIRST_LENGTH) {
-                const uint32_t colour = wt_paint_of(paint, take_rest(&in, entries, g, symbol));
-                if (bytes == 4U || end - to >= 4) {
-                    memcpy(to, &colour, 4);
+            if (symbol < WT_FIRST_LENGTH || symbol >= WT_FIRST_CACHED) {
+                uint32_t stored;
+                if (symbol < WT_FIRST_LENGTH) {
+                    const uint32_t pixel = take_rest(&in, entries, g, symbol);
+                    stored = wt_paint_of(paint, pixel);
+                    if (has_cache) {
+                        cache[slot_of(pixel, shift)] = stored;
+                    }
                 } else {
-                    memcpy(to, &colour, 3);
+                    stored = cache[symbol - WT_FIRST_CACHED];
                 }
+                memcpy(to, &stored, (bytes == 4U || end - to >= 4) ? 4 : 3);
                 to += bytes;
                 i += 1U;
                 continue;
@@ -195,6 +269,10 @@ static inline __attribute__((always_inline)) wt_result read_painted(wt_in *strea
             copy_pixels(to, distance, length, bytes, end);
             to += (size_t)length * bytes;
             i += length;
+            if (has_cache) {
+                const uint32_t fresh = (distance < length) ? distance : length;
+                remember_painted(cache, shift, paint, to - (size_t)fresh * bytes, fresh, bytes);
+            }
         }
         move(&p, i - begin, s->width);
         if (wt_in_is_over(&in)) {
@@ -205,6 +283,42 @@ static inline __attribute__((always_inline)) wt_result read_painted(wt_in *strea
     return WT_FINE;
 }
 
-wt_result wt_read_painted(wt_in *in, const wt_stream *s, const wt_paint *paint, uint8_t *out) {
-    return (paint->bytes == 3U) ? read_painted(in, s, paint, out, 3) : read_painted(in, s, paint, out, 4);
+#define READ_PIXELS(CACHED) read_pixels(in, s, cache, done, most, out, CACHED)
+#define READ_PAINTED(BYTES, CACHED) read_painted(in, s, paint, cache, out, BYTES, CACHED)
+
+/* The same code, which compilers make faster when they know the processor. */
+#if WT_X86
+static WT_AVX2 wt_result read_pixels_avx2(wt_in *in, const wt_stream *s, uint32_t *cache, uint32_t *done, uint32_t most,
+                                          uint32_t *out) {
+    return (s->cache_bits != 0U) ? READ_PIXELS(true) : READ_PIXELS(false);
+}
+
+static WT_AVX2 wt_result read_painted_avx2(wt_in *in, const wt_stream *s, const wt_paint *paint, uint32_t *cache,
+                                           uint8_t *out) {
+    if (paint->bytes == 3U) {
+        return (s->cache_bits != 0U) ? READ_PAINTED(3, true) : READ_PAINTED(3, false);
+    }
+    return (s->cache_bits != 0U) ? READ_PAINTED(4, true) : READ_PAINTED(4, false);
+}
+#endif
+
+wt_result wt_read_pixels(wt_in *in, const wt_stream *s, uint32_t *cache, uint32_t *done, uint32_t most, uint32_t *out) {
+#if WT_X86
+    if (wt_cpu_has_avx2()) {
+        return read_pixels_avx2(in, s, cache, done, most, out);
+    }
+#endif
+    return (s->cache_bits != 0U) ? READ_PIXELS(true) : READ_PIXELS(false);
+}
+
+wt_result wt_read_painted(wt_in *in, const wt_stream *s, const wt_paint *paint, uint32_t *cache, uint8_t *out) {
+#if WT_X86
+    if (wt_cpu_has_avx2()) {
+        return read_painted_avx2(in, s, paint, cache, out);
+    }
+#endif
+    if (paint->bytes == 3U) {
+        return (s->cache_bits != 0U) ? READ_PAINTED(3, true) : READ_PAINTED(3, false);
+    }
+    return (s->cache_bits != 0U) ? READ_PAINTED(4, true) : READ_PAINTED(4, false);
 }
