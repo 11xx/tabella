@@ -7,7 +7,7 @@
 
 enum {
     HASH_BITS = 14,
-    MOST_WAYS = 8,
+    WAYS = 4,
     MOST_LENGTH = 4096,
     MOST_DISTANCE = (1 << 20) - 120,
 };
@@ -34,6 +34,9 @@ uint32_t wt_distance_code(uint32_t distance, uint32_t width) {
         }
         ready = true;
     }
+    if (distance >= 8U * width) {
+        return distance + 120U;
+    }
     uint32_t y = (distance + 7U) / width; /* the row above that is nearest, with up to 7 pixels to the right */
     if (y < 8U && width > 16U) {
         int64_t x = (int64_t)distance - (int64_t)y * width;
@@ -47,15 +50,13 @@ uint32_t wt_distance_code(uint32_t distance, uint32_t width) {
 typedef struct finder {
     const uint32_t *p;
     uint32_t size, width;
-    uint64_t *left;  /* a bit for each pixel that equals the one before it */
-    uint64_t *above; /* and the one above */
-    uint32_t (*recent)[MOST_WAYS];
-    uint32_t *length_cost; /* by the bits of a length */
+    const uint64_t *left;
+    const uint64_t *above;
+    uint32_t (*recent)[WAYS];
     wt_tuning tuning;
 } finder;
 
 static void mark(uint64_t *bits, const uint32_t *p, uint32_t size, uint32_t distance) {
-    memset(bits, 0, ((size_t)size / 64U + 2U) * 8U);
     uint32_t i = distance;
     for (; i < size && (i & 63U) != 0U; ++i) {
         bits[i / 64U] |= (uint64_t)(p[i] == p[i - distance]) << (i & 63U);
@@ -72,6 +73,22 @@ static void mark(uint64_t *bits, const uint32_t *p, uint32_t size, uint32_t dist
     for (; i < size; ++i) {
         bits[i / 64U] |= (uint64_t)(p[i] == p[i - distance]) << (i & 63U);
     }
+}
+
+wt_marks wt_mark(const uint32_t *pixels, uint32_t width, uint32_t height) {
+    uint32_t size = width * height;
+    wt_marks m = {
+        .left = calloc((size_t)size / 64U + 2U, 8),
+        .above = calloc((size_t)size / 64U + 2U, 8),
+    };
+    mark(m.left, pixels, size, 1);
+    mark(m.above, pixels, size, width);
+    return m;
+}
+
+void wt_marks_free(wt_marks marks) {
+    free(marks.left);
+    free(marks.above);
 }
 
 /* How many bits from i on are set. The word behind the last is 0. */
@@ -120,11 +137,8 @@ static inline uint32_t slot_of(const finder *f, uint32_t i) {
 }
 
 static inline void insert(finder *f, uint32_t slot, uint32_t i) {
-    uint32_t *r = f->recent[slot];
-    for (uint32_t k = f->tuning.ways - 1U; k > 0U; --k) {
-        r[k] = r[k - 1U];
-    }
-    r[0] = i;
+    __m128i *r = (__m128i *)(void *)f->recent[slot];
+    _mm_storeu_si128(r, _mm_insert_epi32(_mm_slli_si128(_mm_loadu_si128(r), 4), (int)i, 0));
 }
 
 typedef struct found {
@@ -167,7 +181,7 @@ static found best_at(const finder *f, uint32_t i, uint32_t from, uint32_t slot) 
     }
     const uint32_t *r = f->recent[slot];
     const uint32_t *p = f->p;
-    for (uint32_t k = 0; k < f->tuning.ways; ++k) {
+    for (uint32_t k = 0; k < WAYS; ++k) {
         uint32_t c = r[k];
         if (c == 0U || i - c > MOST_DISTANCE) {
             break;
@@ -185,14 +199,11 @@ static found best_at(const finder *f, uint32_t i, uint32_t from, uint32_t slot) 
     return best;
 }
 
-wt_steps wt_find(const uint32_t *pixels, uint32_t width, uint32_t height, wt_tuning tuning) {
+wt_steps wt_find(const uint32_t *pixels, wt_marks marks, uint32_t width, uint32_t height, wt_tuning tuning) {
     uint32_t size = width * height;
-    finder f = {.p = pixels, .size = size, .width = width, .tuning = tuning};
-    f.left = malloc(((size_t)size / 64U + 2U) * 8U);
-    f.above = malloc(((size_t)size / 64U + 2U) * 8U);
+    finder f = {.p = pixels, .size = size, .width = width, .tuning = tuning, .left = marks.left, .above = marks.above};
     f.recent = calloc((size_t)1 << HASH_BITS, sizeof *f.recent);
-    mark(f.left, pixels, size, 1);
-    mark(f.above, pixels, size, width);
+    uint32_t missed = 0;
     wt_steps steps = {.at = malloc(((size_t)size + 2U) * sizeof *steps.at)};
     uint32_t done = 0; /* all before is in steps */
     uint32_t i = 1;
@@ -205,9 +216,11 @@ wt_steps wt_find(const uint32_t *pixels, uint32_t width, uint32_t height, wt_tun
             insert(&f, slot, i);
         }
         if (best.gain <= 0) {
-            i += 1U;
+            missed += 1U;
+            i += 1U + (missed >> 5U < 8U ? missed >> 5U : 8U);
             continue;
         }
+        missed = 0;
         while (tuning.lazy && i + 1U < keyed && best.length < 64U) {
             uint32_t n = i + 1U;
             bool edge = (f.left[n / 64U] >> (n & 63U) & 1U) == 0U;
@@ -261,8 +274,6 @@ wt_steps wt_find(const uint32_t *pixels, uint32_t width, uint32_t height, wt_tun
         i = end;
     }
     steps.at[steps.count++] = (wt_step){size - done, 0, 0};
-    free(f.left);
-    free(f.above);
     free(f.recent);
     return steps;
 }

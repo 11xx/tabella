@@ -116,7 +116,7 @@ static inline __attribute__((always_inline)) uint64_t row_cost(uint32_t mode, co
     return (uint64_t)_mm_extract_epi64(two, 0) + (uint64_t)_mm_extract_epi64(two, 1);
 }
 
-uint32_t wt_choose_predictors(const uint32_t *p, uint32_t width, uint32_t height, uint32_t tile_bits, uint8_t *modes) {
+uint32_t wt_choose_predictors(const uint32_t *p, wt_marks marks, uint32_t width, uint32_t height, uint32_t tile_bits, uint8_t *modes) {
     uint32_t side = 1U << tile_bits;
     uint32_t guessed = 0;
     const char *text = getenv("FLAT");
@@ -135,14 +135,16 @@ uint32_t wt_choose_predictors(const uint32_t *p, uint32_t width, uint32_t height
             uint32_t same = 0;
             uint32_t seen = 0;
             for (uint32_t r = y0; r < y1; r += 2U) {
-                const uint32_t *row = p + (size_t)r * width;
-                for (uint32_t c = x0; c + 8U <= x1; c += 8U) {
-                    __m256i here = load(row + c);
-                    __m256i equal = _mm256_or_si256(_mm256_cmpeq_epi32(here, load(row + c - 1)),
-                                                    _mm256_cmpeq_epi32(here, load(row + c - width)));
-                    same += (uint32_t)__builtin_popcount((uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(equal)));
-                    seen += 8U;
+                uint32_t at = r * width + x0;
+                uint32_t n = x1 - x0; /* up to 64 */
+                uint32_t w = at / 64U;
+                uint32_t d = at & 63U;
+                uint64_t bits = (marks.left[w] | marks.above[w]) >> d;
+                if (d != 0U) {
+                    bits |= (marks.left[w + 1U] | marks.above[w + 1U]) << (64U - d);
                 }
+                same += (uint32_t)__builtin_popcountll(bits & (~UINT64_C(0) >> (64U - n)));
+                seen += n;
             }
             if ((uint64_t)same * 100U >= (uint64_t)seen * limit) {
                 continue;

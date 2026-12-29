@@ -1,5 +1,6 @@
 #include "image.h"
 
+#include <immintrin.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -135,27 +136,47 @@ static uint32_t list_tokens(token *out, const uint32_t *pixels, uint32_t width, 
         wt_step step = steps.at[s];
         for (uint32_t end = i + step.literals; i < end; ++i) {
             uint32_t p = pixels[i];
-            uint32_t place = cache_bits != 0U ? p * 0x1e35a7bdU >> shift : 0U;
-            if (cache_bits != 0U && cache[place] == p) {
-                out[count++] = (token){place, IN_CACHE};
-            } else {
-                out[count++] = (token){p, 0};
-                cache[place] = p;
+            uint32_t place = p * 0x1e35a7bdU >> shift;
+            bool is_cached = cache[place] == p;
+            cache[place] = p;
+            out[count++] = is_cached ? (token){place, IN_CACHE} : (token){p, 0};
+        }
+        if (step.length != 0U) {
+            out[count++] = (token){wt_distance_code(step.distance, width), step.length};
+            /* All that a copy brings was in the cache when it came first, unless something took its place. */
+            uint32_t n = step.distance < step.length ? step.distance : step.length;
+            uint32_t before = ~pixels[i];
+            for (uint32_t k = i + step.length - n; k < i + step.length; ++k) {
+                if (pixels[k] != before) {
+                    before = pixels[k];
+                    cache[before * 0x1e35a7bdU >> shift] = before;
+                }
+            }
+            i += step.length;
+        }
+    }
+    return count;
+}
+
+/* The same without a cache. */
+static uint32_t list_plainly(token *out, const uint32_t *pixels, uint32_t width, wt_steps steps, const wt_palette *l) {
+    uint32_t count = 0;
+    uint32_t i = 0;
+    for (uint32_t s = 0; s < steps.count; ++s) {
+        wt_step step = steps.at[s];
+        uint32_t end = i + step.literals;
+        if (l != NULL) {
+            for (; i < end; ++i) {
+                out[count++] = (token){0xFF000000U | (l->place[wt_palette_find(l, pixels[i])] - 1U) << 8U, 0};
+            }
+        } else {
+            for (; i < end; ++i) {
+                out[count++] = (token){pixels[i], 0};
             }
         }
         if (step.length != 0U) {
             out[count++] = (token){wt_distance_code(step.distance, width), step.length};
-            if (cache_bits != 0U) {
-                uint32_t before = ~pixels[i];
-                for (uint32_t end = i + step.length; i < end; ++i) {
-                    if (pixels[i] != before) {
-                        before = pixels[i];
-                        cache[before * 0x1e35a7bdU >> shift] = before;
-                    }
-                }
-            } else {
-                i += step.length;
-            }
+            i += step.length;
         }
     }
     return count;
@@ -316,7 +337,7 @@ static uint32_t trait_of_length(uint32_t symbol) {
 }
 
 /* What a token says about its neighbourhood, in a few numbers. */
-static void count_traits(uint32_t *n, token t) {
+static inline void count_traits(uint16_t *n, token t) {
     if (t.length == 0U) {
         n[t.value >> 12U & 15U] += 1U;
         n[16U + (t.value >> 20U & 15U)] += 1U;
@@ -329,79 +350,83 @@ static void count_traits(uint32_t *n, token t) {
     }
 }
 
+static uint32_t sum_of(const uint16_t *n) {
+    uint32_t total = 0;
+    for (uint32_t k = 0; k < TRAITS; ++k) {
+        total += n[k];
+    }
+    return total;
+}
+
+/* What each trait costs in a group, in 1/64 of a bit. */
+static void price(const uint32_t *sums, int16_t *cost) {
+    static const uint8_t bounds[] = {0, 16, 32, 48, 57, 64};
+    float totals[5] = {0};
+    for (int part = 0; part < 5; ++part) {
+        for (uint32_t k = bounds[part]; k < bounds[part + 1]; ++k) {
+            totals[part] += (float)sums[k] + 0.3F;
+        }
+    }
+    totals[0] += totals[3]; /* greens, lengths and the cache share a code */
+    totals[3] = totals[0];
+    for (int part = 0; part < 5; ++part) {
+        for (uint32_t k = bounds[part]; k < bounds[part + 1]; ++k) {
+            cost[k] = (int16_t)(64.0F * log2f(totals[part] / ((float)sums[k] + 0.3F)));
+        }
+    }
+}
+
+static inline int32_t price_of(const uint16_t *n, const int16_t *cost) {
+    __m256i sum = _mm256_setzero_si256();
+    for (uint32_t k = 0; k < TRAITS; k += 16U) {
+        sum = _mm256_add_epi32(sum, _mm256_madd_epi16(_mm256_loadu_si256((const __m256i *)(const void *)(n + k)),
+                                                      _mm256_loadu_si256((const __m256i *)(const void *)(cost + k))));
+    }
+    __m128i two = _mm_add_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256(sum, 1));
+    two = _mm_add_epi32(two, _mm_shuffle_epi32(two, 0x4E));
+    return _mm_cvtsi128_si32(_mm_add_epi32(two, _mm_shuffle_epi32(two, 0xB1)));
+}
+
 /* Sorts tiles into groups that share their codes. Returns how many groups there are. */
-static uint32_t group_tiles(uint32_t (*traits)[TRAITS], uint32_t tiles, uint32_t most, uint8_t *group) {
-    static float cost[MOST_GROUPS][TRAITS];
+static uint32_t group_tiles(uint16_t (*traits)[TRAITS], uint32_t tiles, uint32_t most, uint8_t *group) {
+    int16_t cost[MOST_GROUPS][TRAITS];
     uint32_t sums[MOST_GROUPS][TRAITS] = {0};
-    uint32_t filled = 0;
+    uint32_t *filled = malloc(tiles * sizeof *filled);
+    uint32_t count = 0;
     for (uint32_t t = 0; t < tiles; ++t) {
-        uint32_t total = 0;
+        if (sum_of(traits[t]) != 0U) {
+            filled[count++] = t;
+        }
+    }
+    uint32_t groups = count < most ? count : most;
+    for (uint32_t g = 0; g < groups; ++g) { /* begin with tiles from all over the picture */
+        const uint16_t *n = traits[filled[(uint64_t)g * count / groups]];
         for (uint32_t k = 0; k < TRAITS; ++k) {
-            total += traits[t][k];
+            sums[g][k] = n[k];
         }
-        filled += total > 0U;
     }
-    if (filled < 2U) {
-        return 1;
-    }
-    /* The first groups are tiles from all over the picture. */
-    uint32_t groups = 0;
-    uint32_t seen = 0;
-    for (uint32_t t = 0; t < tiles && groups < most; ++t) {
-        uint32_t total = 0;
-        for (uint32_t k = 0; k < TRAITS; ++k) {
-            total += traits[t][k];
-        }
-        if (total == 0U) {
-            continue;
-        }
-        if ((uint64_t)seen * most >= (uint64_t)groups * filled) {
-            memcpy(sums[groups++], traits[t], sizeof sums[0]);
-        }
-        seen += 1U;
-    }
-    for (int round = 0; round < 4; ++round) {
+    for (int round = 0; round < 4 && groups > 1U; ++round) {
         for (uint32_t g = 0; g < groups; ++g) {
-            static const uint8_t bounds[] = {0, 16, 32, 48, 57, 64};
-            for (int part = 0; part < 5; ++part) {
-                /* Greens, lengths and the cache share a code. */
-                float total = 0;
-                for (uint32_t k = bounds[part]; k < bounds[part + 1]; ++k) {
-                    total += (float)sums[g][k] + 0.3F;
-                }
-                if (part == 0 || part == 3) {
-                    total = 0;
-                    for (uint32_t k = 0; k < 16U; ++k) {
-                        total += (float)sums[g][k] + 0.3F;
-                    }
-                    for (uint32_t k = 48; k < 57U; ++k) {
-                        total += (float)sums[g][k] + 0.3F;
-                    }
-                }
-                for (uint32_t k = bounds[part]; k < bounds[part + 1]; ++k) {
-                    cost[g][k] = log2f(total / ((float)sums[g][k] + 0.3F));
-                }
-            }
+            price(sums[g], cost[g]);
         }
         memset(sums, 0, sizeof sums);
-        for (uint32_t t = 0; t < tiles; ++t) {
-            float least = INFINITY;
+        for (uint32_t f = 0; f < count; ++f) {
+            const uint16_t *n = traits[filled[f]];
+            int32_t least = INT32_MAX;
+            uint32_t best = 0;
             for (uint32_t g = 0; g < groups; ++g) {
-                float sum = 0;
-                for (uint32_t k = 0; k < TRAITS; ++k) {
-                    sum += (float)traits[t][k] * cost[g][k];
-                }
-                if (sum < least) {
-                    least = sum;
-                    group[t] = (uint8_t)g;
-                }
+                int32_t sum = price_of(n, cost[g]);
+                best = sum < least ? g : best;
+                least = sum < least ? sum : least;
             }
+            group[filled[f]] = (uint8_t)best;
             for (uint32_t k = 0; k < TRAITS; ++k) {
-                sums[group[t]][k] += traits[t][k];
+                sums[best][k] += n[k];
             }
         }
     }
-    return groups;
+    free(filled);
+    return groups > 0U ? groups : 1U;
 }
 
 /* Joins groups as long as that saves bits, and numbers those that stay from 0. */
@@ -472,26 +497,21 @@ static inline uint32_t token_pixels(token t) {
     return t.length == 0U || t.length == IN_CACHE ? 1U : t.length;
 }
 
-static uint32_t choose_cache(token *tokens, const uint32_t *pixels, uint32_t width, wt_steps steps, uint32_t *count) {
-    static const uint32_t tries[] = {0, 6, 8, 10};
-    uint32_t best = 0;
-    float least = INFINITY;
-    counts *c = malloc(sizeof *c);
-    for (int t = 0; t < 4; ++t) {
-        memset(c, 0, sizeof *c);
-        *count = list_tokens(tokens, pixels, width, steps, tries[t]);
-        for (uint32_t i = 0; i < *count; ++i) {
-            count_token(c, tokens[i]);
-        }
-        float bits = counts_bits(c, GREENS);
-        if (bits < least) {
-            least = bits;
-            best = tries[t];
-        }
+/* Where in the picture the stream is. */
+typedef struct place {
+    uint32_t x, width, row, across, tile_bits;
+} place;
+
+static inline uint32_t place_tile(const place *p) {
+    return (p->row >> p->tile_bits) * p->across + (p->x >> p->tile_bits);
+}
+
+static inline void place_move(place *p, uint32_t pixels) {
+    p->x += pixels;
+    while (p->x >= p->width) {
+        p->x -= p->width;
+        p->row += 1U;
     }
-    free(c);
-    *count = list_tokens(tokens, pixels, width, steps, best);
-    return best;
 }
 
 void wt_write_image(wt_bits *b, const uint32_t *pixels, uint32_t width, uint32_t height, wt_steps steps,
@@ -499,12 +519,8 @@ void wt_write_image(wt_bits *b, const uint32_t *pixels, uint32_t width, uint32_t
     fill_logs();
     token *tokens = malloc(((size_t)width * height + 1U) * sizeof *tokens);
     uint32_t cache_bits = coding.cache_bits;
-    uint32_t count = 0;
-    if (cache_bits == 32U) {
-        cache_bits = choose_cache(tokens, pixels, width, steps, &count);
-    } else {
-        count = list_tokens(tokens, pixels, width, steps, cache_bits);
-    }
+    uint32_t count = cache_bits != 0U ? list_tokens(tokens, pixels, width, steps, cache_bits)
+                                      : list_plainly(tokens, pixels, width, steps, coding.palette);
     uint32_t greens = FIRST_CACHED + (cache_bits != 0U ? 1U << cache_bits : 0U);
     if (cache_bits != 0U) {
         wt_bits_put(b, 1U | cache_bits << 1U, 5);
@@ -513,7 +529,7 @@ void wt_write_image(wt_bits *b, const uint32_t *pixels, uint32_t width, uint32_t
     }
 
     uint32_t tile_bits = 4;
-    while (tile_bits < 9U && ((uint64_t)width * height >> (2U * tile_bits)) > 3000U) {
+    while (tile_bits < 7U && ((uint64_t)width * height >> (2U * tile_bits)) > 3000U) {
         tile_bits += 1U;
     }
     uint32_t across = (width + (1U << tile_bits) - 1U) >> tile_bits;
@@ -523,17 +539,17 @@ void wt_write_image(wt_bits *b, const uint32_t *pixels, uint32_t width, uint32_t
     counts *c = calloc(coding.most_groups, sizeof *c);
     uint32_t groups = 1;
     if (tiles > 1U) {
-        uint32_t(*traits)[TRAITS] = calloc(tiles, sizeof *traits);
-        uint32_t i = 0;
+        uint16_t(*traits)[TRAITS] = calloc(tiles, sizeof *traits);
+        place at = {.width = width, .across = across, .tile_bits = tile_bits};
         for (uint32_t t = 0; t < count; ++t) {
-            count_traits(traits[(i / width >> tile_bits) * across + (i % width >> tile_bits)], tokens[t]);
-            i += token_pixels(tokens[t]);
+            count_traits(traits[place_tile(&at)], tokens[t]);
+            place_move(&at, token_pixels(tokens[t]));
         }
         groups = group_tiles(traits, tiles, coding.most_groups, group);
-        i = 0;
+        at = (place){.width = width, .across = across, .tile_bits = tile_bits};
         for (uint32_t t = 0; t < count; ++t) {
-            count_token(&c[group[(i / width >> tile_bits) * across + (i % width >> tile_bits)]], tokens[t]);
-            i += token_pixels(tokens[t]);
+            count_token(&c[group[place_tile(&at)]], tokens[t]);
+            place_move(&at, token_pixels(tokens[t]));
         }
         uint8_t renamed[MOST_GROUPS];
         groups = join_groups(c, groups, greens, renamed);
@@ -542,11 +558,7 @@ void wt_write_image(wt_bits *b, const uint32_t *pixels, uint32_t width, uint32_t
         }
         /* A tile without tokens takes the group before it, which is cheapest to say. */
         for (uint32_t t = 1; t < tiles; ++t) {
-            bool is_empty = true;
-            for (uint32_t k = 0; k < TRAITS; ++k) {
-                is_empty = is_empty && traits[t][k] == 0U;
-            }
-            group[t] = is_empty ? group[t - 1U] : group[t];
+            group[t] = sum_of(traits[t]) == 0U ? group[t - 1U] : group[t];
         }
         free(traits);
     } else {
@@ -563,9 +575,7 @@ void wt_write_image(wt_bits *b, const uint32_t *pixels, uint32_t width, uint32_t
                 map[t] = 0xFF000000U | (uint32_t)group[t] << 8U;
             }
             wt_bits_put(b, tile_bits - 2U, 3);
-            wt_steps found = wt_find(map, across, down, (wt_tuning){3, 4, 4, 1});
-            wt_write_image(b, map, across, down, found, (wt_coding){0, 1, 0});
-            free(found.at);
+            wt_write_small(b, map, across, down);
             free(map);
         }
     }
@@ -578,14 +588,22 @@ void wt_write_image(wt_bits *b, const uint32_t *pixels, uint32_t width, uint32_t
             write_token(b, &k[0], tokens[t]);
         }
     } else {
-        uint32_t i = 0;
+        place at = {.width = width, .across = across, .tile_bits = tile_bits};
         for (uint32_t t = 0; t < count; ++t) {
-            write_token(b, &k[group[(i / width >> tile_bits) * across + (i % width >> tile_bits)]], tokens[t]);
-            i += token_pixels(tokens[t]);
+            write_token(b, &k[group[place_tile(&at)]], tokens[t]);
+            place_move(&at, token_pixels(tokens[t]));
         }
     }
     free(k);
     free(c);
     free(group);
     free(tokens);
+}
+
+void wt_write_small(wt_bits *b, const uint32_t *pixels, uint32_t width, uint32_t height) {
+    wt_marks marks = wt_mark(pixels, width, height);
+    wt_steps steps = wt_find(pixels, marks, width, height, (wt_tuning){.literal_bits = 3, .key_pixels = 4, .lazy = 1});
+    wt_write_image(b, pixels, width, height, steps, (wt_coding){.most_groups = 1});
+    free(steps.at);
+    wt_marks_free(marks);
 }
