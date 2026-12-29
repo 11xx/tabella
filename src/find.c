@@ -13,43 +13,49 @@ enum {
 };
 
 static const int8_t near[120][2] = {
-    {0, 1},  {1, 0},  {1, 1},  {-1, 1}, {0, 2},  {2, 0},  {1, 2},  {-1, 2}, {2, 1},  {-2, 1}, {2, 2},  {-2, 2},
-    {0, 3},  {3, 0},  {1, 3},  {-1, 3}, {3, 1},  {-3, 1}, {2, 3},  {-2, 3}, {3, 2},  {-3, 2}, {0, 4},  {4, 0},
-    {1, 4},  {-1, 4}, {4, 1},  {-4, 1}, {3, 3},  {-3, 3}, {2, 4},  {-2, 4}, {4, 2},  {-4, 2}, {0, 5},  {3, 4},
-    {-3, 4}, {4, 3},  {-4, 3}, {5, 0},  {1, 5},  {-1, 5}, {5, 1},  {-5, 1}, {2, 5},  {-2, 5}, {5, 2},  {-5, 2},
-    {4, 4},  {-4, 4}, {3, 5},  {-3, 5}, {5, 3},  {-5, 3}, {0, 6},  {6, 0},  {1, 6},  {-1, 6}, {6, 1},  {-6, 1},
-    {2, 6},  {-2, 6}, {6, 2},  {-6, 2}, {4, 5},  {-4, 5}, {5, 4},  {-5, 4}, {3, 6},  {-3, 6}, {6, 3},  {-6, 3},
-    {0, 7},  {7, 0},  {1, 7},  {-1, 7}, {5, 5},  {-5, 5}, {7, 1},  {-7, 1}, {4, 6},  {-4, 6}, {6, 4},  {-6, 4},
-    {2, 7},  {-2, 7}, {7, 2},  {-7, 2}, {3, 7},  {-3, 7}, {7, 3},  {-7, 3}, {5, 6},  {-5, 6}, {6, 5},  {-6, 5},
-    {8, 0},  {4, 7},  {-4, 7}, {7, 4},  {-7, 4}, {8, 1},  {8, 2},  {6, 6},  {-6, 6}, {8, 3},  {5, 7},  {-5, 7},
-    {7, 5},  {-7, 5}, {8, 4},  {6, 7},  {-6, 7}, {7, 6},  {-7, 6}, {8, 5},  {7, 7},  {-7, 7}, {8, 6},  {8, 7},
+    {0, 1},  {1, 0},  {1, 1},  {-1, 1}, {0, 2},  {2, 0},  {1, 2},  {-1, 2}, {2, 1},  {-2, 1}, {2, 2}, {-2, 2},
+    {0, 3},  {3, 0},  {1, 3},  {-1, 3}, {3, 1},  {-3, 1}, {2, 3},  {-2, 3}, {3, 2},  {-3, 2}, {0, 4}, {4, 0},
+    {1, 4},  {-1, 4}, {4, 1},  {-4, 1}, {3, 3},  {-3, 3}, {2, 4},  {-2, 4}, {4, 2},  {-4, 2}, {0, 5}, {3, 4},
+    {-3, 4}, {4, 3},  {-4, 3}, {5, 0},  {1, 5},  {-1, 5}, {5, 1},  {-5, 1}, {2, 5},  {-2, 5}, {5, 2}, {-5, 2},
+    {4, 4},  {-4, 4}, {3, 5},  {-3, 5}, {5, 3},  {-5, 3}, {0, 6},  {6, 0},  {1, 6},  {-1, 6}, {6, 1}, {-6, 1},
+    {2, 6},  {-2, 6}, {6, 2},  {-6, 2}, {4, 5},  {-4, 5}, {5, 4},  {-5, 4}, {3, 6},  {-3, 6}, {6, 3}, {-6, 3},
+    {0, 7},  {7, 0},  {1, 7},  {-1, 7}, {5, 5},  {-5, 5}, {7, 1},  {-7, 1}, {4, 6},  {-4, 6}, {6, 4}, {-6, 4},
+    {2, 7},  {-2, 7}, {7, 2},  {-7, 2}, {3, 7},  {-3, 7}, {7, 3},  {-7, 3}, {5, 6},  {-5, 6}, {6, 5}, {-6, 5},
+    {8, 0},  {4, 7},  {-4, 7}, {7, 4},  {-7, 4}, {8, 1},  {8, 2},  {6, 6},  {-6, 6}, {8, 3},  {5, 7}, {-5, 7},
+    {7, 5},  {-7, 5}, {8, 4},  {6, 7},  {-6, 7}, {7, 6},  {-7, 6}, {8, 5},  {7, 7},  {-7, 7}, {8, 6}, {8, 7},
 };
 
-uint32_t wt_distance_code(uint32_t distance, uint32_t width) {
-    static uint8_t codes[8][16];
-    static bool ready;
-    if (!ready) {
+static uint8_t near_codes[8][16];
+
+static void fill_near(void) {
+    if (near_codes[0][8] == 0U) {
         for (uint32_t c = 0; c < 120U; ++c) {
-            codes[near[c][1]][near[c][0] + 7] = (uint8_t)(c + 1U);
+            near_codes[near[c][1]][near[c][0] + 7] = (uint8_t)(c + 1U);
         }
-        ready = true;
     }
+}
+
+/* y is the row above that is nearest to the distance, with up to 7 pixels to the right. */
+static inline uint32_t code_in_row(uint32_t distance, uint32_t width, uint32_t y) {
+    int32_t x = (int32_t)distance - (int32_t)(y * width);
+    if (y < 8U && x >= -7 && x <= 8 && width > 16U && near_codes[y][x + 7] != 0U) {
+        return near_codes[y][x + 7];
+    }
+    return distance + 120U;
+}
+
+uint32_t wt_distance_code(uint32_t distance, uint32_t width) {
     if (distance >= 8U * width) {
         return distance + 120U;
     }
-    uint32_t y = (distance + 7U) / width; /* the row above that is nearest, with up to 7 pixels to the right */
-    if (y < 8U && width > 16U) {
-        int64_t x = (int64_t)distance - (int64_t)y * width;
-        if (x >= -7 && x <= 8 && codes[y][x + 7] != 0U) {
-            return codes[y][x + 7];
-        }
-    }
-    return distance + 120U;
+    fill_near();
+    return code_in_row(distance, width, (distance + 7U) / width);
 }
 
 typedef struct finder {
     const uint32_t *p;
     uint32_t size, width;
+    float rows; /* 1 / width */
     const uint64_t *left;
     const uint64_t *above;
     uint32_t (*recent)[WAYS];
@@ -158,8 +164,8 @@ static inline void consider(const finder *f, found *best, uint32_t start, uint32
     if (length > MOST_LENGTH) {
         length = MOST_LENGTH;
     }
-    int32_t gain =
-        (int32_t)(length * f->tuning.literal_bits) - copy_cost(length, wt_distance_code(distance, f->width));
+    uint32_t code = code_in_row(distance, f->width, (uint32_t)((float)(distance + 7U) * f->rows));
+    int32_t gain = (int32_t)(length * f->tuning.literal_bits) - copy_cost(length, code);
     if (gain > best->gain) {
         *best = (found){gain, start, length, distance};
     }
@@ -201,9 +207,16 @@ static found best_at(const finder *f, uint32_t i, uint32_t from, uint32_t slot) 
 
 wt_steps wt_find(const uint32_t *pixels, wt_marks marks, uint32_t width, uint32_t height, wt_tuning tuning) {
     uint32_t size = width * height;
-    finder f = {.p = pixels, .size = size, .width = width, .tuning = tuning, .left = marks.left, .above = marks.above};
+    finder f = {.p = pixels,
+                .size = size,
+                .width = width,
+                .tuning = tuning,
+                .left = marks.left,
+                .above = marks.above,
+                .rows = 1.0F / (float)width};
     f.recent = calloc((size_t)1 << HASH_BITS, sizeof *f.recent);
     uint32_t missed = 0;
+    fill_near();
     wt_steps steps = {.at = malloc(((size_t)size + 2U) * sizeof *steps.at)};
     uint32_t done = 0; /* all before is in steps */
     uint32_t i = 1;
@@ -217,7 +230,8 @@ wt_steps wt_find(const uint32_t *pixels, wt_marks marks, uint32_t width, uint32_
         }
         if (best.gain <= 0) {
             missed += 1U;
-            i += 1U + (missed >> 5U < 8U ? missed >> 5U : 8U);
+            uint32_t stride = missed >> tuning.patience;
+            i += 1U + (stride < tuning.stride ? stride : tuning.stride);
             continue;
         }
         missed = 0;

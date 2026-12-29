@@ -21,6 +21,8 @@ typedef struct wt_tuning {
     uint32_t literal_bits; /* what a pixel costs when it is not copied, about */
     uint32_t key_pixels;
     int lazy;
+    uint32_t patience; /* 2 to this power misses in a row make each further step longer by a pixel */
+    uint32_t stride; /* up to this many */
 } wt_tuning;
 
 /* A bit for each pixel that equals the one before it, and one for each that equals the one above. */
@@ -57,7 +59,7 @@ static inline uint32_t wt_palette_find(const wt_palette *l, uint32_t p) {
 }
 
 typedef struct wt_coding {
-    uint32_t cache_bits;  /* 0 for none; 32 to let it choose */
+    uint32_t cache_bits; /* 0 for none; 32 to let it choose */
     uint32_t most_groups; /* 1 for one set of codes */
     int is_main;
     const wt_palette *palette; /* pixels are written as their index in it, or as they are without one */

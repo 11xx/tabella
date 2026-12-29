@@ -61,7 +61,10 @@ int main(int argc, char **argv) {
         }
         int same = back != NULL && (uint32_t)w == head[1] && (uint32_t)h == head[2] && memcmp(back, pixels, bytes) == 0;
         bad += !same;
-        printf("%s\t%zu\t%.2f\t%s\t%.2f\n", name, size, least, same ? "same" : back == NULL ? "UNREADABLE" : "WRONG",
+        printf("%s\t%zu\t%.2f\t%s\t%.2f\n", name, size, least,
+               same           ? "same"
+               : back == NULL ? "UNREADABLE"
+                              : "WRONG",
                reading);
         fflush(stdout);
         if (getenv("KEEP") != NULL) {

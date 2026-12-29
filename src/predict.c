@@ -62,20 +62,34 @@ static inline __attribute__((always_inline)) __m256i guess(uint32_t mode, const 
     __m256i tl = load(p - width - 1);
     __m256i tr = load(p - width + 1);
     switch (mode) {
-    case 1: return l;
-    case 2: return t;
-    case 3: return tr;
-    case 4: return tl;
-    case 5: return mean(mean(l, tr), t);
-    case 6: return mean(l, tl);
-    case 7: return mean(l, t);
-    case 8: return mean(tl, t);
-    case 9: return mean(t, tr);
-    case 10: return mean(mean(l, tl), mean(t, tr));
-    case 11: return select_guess(l, t, tl);
-    case 12: return full_guess(l, t, tl);
-    case 13: return half_guess(l, t, tl);
-    default: return _mm256_set1_epi32((int)0xFF000000U);
+    case 1:
+        return l;
+    case 2:
+        return t;
+    case 3:
+        return tr;
+    case 4:
+        return tl;
+    case 5:
+        return mean(mean(l, tr), t);
+    case 6:
+        return mean(l, tl);
+    case 7:
+        return mean(l, t);
+    case 8:
+        return mean(tl, t);
+    case 9:
+        return mean(t, tr);
+    case 10:
+        return mean(mean(l, tl), mean(t, tr));
+    case 11:
+        return select_guess(l, t, tl);
+    case 12:
+        return full_guess(l, t, tl);
+    case 13:
+        return half_guess(l, t, tl);
+    default:
+        return _mm256_set1_epi32((int)0xFF000000U);
     }
 }
 
@@ -116,7 +130,8 @@ static inline __attribute__((always_inline)) uint64_t row_cost(uint32_t mode, co
     return (uint64_t)_mm_extract_epi64(two, 0) + (uint64_t)_mm_extract_epi64(two, 1);
 }
 
-uint32_t wt_choose_predictors(const uint32_t *p, wt_marks marks, uint32_t width, uint32_t height, uint32_t tile_bits, uint8_t *modes) {
+uint32_t wt_choose_predictors(const uint32_t *p, wt_marks marks, uint32_t width, uint32_t height, uint32_t tile_bits,
+                              uint8_t *modes) {
     uint32_t side = 1U << tile_bits;
     uint32_t guessed = 0;
     const char *text = getenv("FLAT");
@@ -189,9 +204,11 @@ void wt_predict(const uint32_t *p, uint32_t width, uint32_t height, uint32_t til
             while (end < across && mode[end] == mode[t]) {
                 end += 1U;
             }
-            uint32_t x0 = t << tile_bits;
+            uint32_t x0 = t != 0U ? t << tile_bits : 1U; /* the first pixel of a row is set below */
             uint32_t x1 = end << tile_bits < width ? end << tile_bits : width;
-            rows[mode[t]](row + x0, width, x1 - x0, to + x0);
+            if (x1 > x0) {
+                rows[mode[t]](row + x0, width, x1 - x0, to + x0);
+            }
             t = end;
         }
         to[0] = minus(row[0], row[0 - (int64_t)width]);

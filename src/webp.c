@@ -19,8 +19,8 @@ enum {
 static bool take_pixels(uint32_t *to, const uint8_t *from, uint32_t count, uint32_t channels) {
     uint32_t i = 0;
     if (channels == 4U) {
-        const __m256i order = _mm256_setr_epi8(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15, 2, 1, 0, 3, 6, 5, 4,
-                                               7, 10, 9, 8, 11, 14, 13, 12, 15);
+        const __m256i order = _mm256_setr_epi8(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15, 2, 1, 0, 3, 6, 5,
+                                               4, 7, 10, 9, 8, 11, 14, 13, 12, 15);
         __m256i all = _mm256_set1_epi32(-1);
         for (; i + 8U <= count; i += 8U) {
             __m256i p = _mm256_loadu_si256((const __m256i *)(const void *)(from + (size_t)i * 4U));
@@ -33,17 +33,16 @@ static bool take_pixels(uint32_t *to, const uint8_t *from, uint32_t count, uint3
             least &= s[3];
             to[i] = (uint32_t)s[3] << 24U | (uint32_t)s[0] << 16U | (uint32_t)s[1] << 8U | s[2];
         }
-        return least != 255U || (~(uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(all, _mm256_set1_epi8(-1))) &
-                                 0x88888888U) != 0U;
+        return least != 255U ||
+               (~(uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(all, _mm256_set1_epi8(-1))) & 0x88888888U) != 0U;
     }
     const __m256i order = _mm256_setr_epi8(2, 1, 0, -1, 5, 4, 3, -1, 8, 7, 6, -1, 11, 10, 9, -1, 2, 1, 0, -1, 5, 4, 3,
                                            -1, 8, 7, 6, -1, 11, 10, 9, -1);
     const __m256i opaque = _mm256_set1_epi32((int)0xFF000000U);
     for (; i + 10U <= count; i += 8U) {
         const uint8_t *s = from + (size_t)i * 3U;
-        __m256i p = _mm256_inserti128_si256(
-            _mm256_castsi128_si256(_mm_loadu_si128((const __m128i *)(const void *)s)),
-            _mm_loadu_si128((const __m128i *)(const void *)(s + 12)), 1);
+        __m256i p = _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_loadu_si128((const __m128i *)(const void *)s)),
+                                            _mm_loadu_si128((const __m128i *)(const void *)(s + 12)), 1);
         _mm256_storeu_si256((__m256i *)(void *)(to + i), _mm256_or_si256(_mm256_shuffle_epi8(p, order), opaque));
     }
     for (; i < count; ++i) {
@@ -87,8 +86,8 @@ static uint32_t minus(uint32_t a, uint32_t b) {
 }
 
 static void subtract_green(uint32_t *p, uint32_t count) {
-    const __m256i order = _mm256_setr_epi8(1, -1, 1, -1, 5, -1, 5, -1, 9, -1, 9, -1, 13, -1, 13, -1, 1, -1, 1, -1, 5, -1,
-                                           5, -1, 9, -1, 9, -1, 13, -1, 13, -1);
+    const __m256i order = _mm256_setr_epi8(1, -1, 1, -1, 5, -1, 5, -1, 9, -1, 9, -1, 13, -1, 13, -1, 1, -1, 1, -1, 5,
+                                           -1, 5, -1, 9, -1, 9, -1, 13, -1, 13, -1);
     for (uint32_t i = 0; i < count; i += 8U) { /* there is room behind the last pixel */
         __m256i v = _mm256_loadu_si256((const __m256i *)(const void *)(p + i));
         _mm256_storeu_si256((__m256i *)(void *)(p + i), _mm256_sub_epi8(v, _mm256_shuffle_epi8(v, order)));
@@ -149,11 +148,12 @@ uint8_t *wt_write(const uint8_t *pixels, uint32_t width, uint32_t height, uint32
     bool has_alpha = take_pixels(p, pixels, count, channels);
     uint8_t *out = malloc((size_t)count * 5U + 65536U);
     wt_bits b = {.next = out + HEAD};
-    wt_bits_put(&b, 0x2FU | (uint64_t)(width - 1U) << 8U | (uint64_t)(height - 1U) << 22U | (uint64_t)has_alpha << 36U, 40);
+    wt_bits_put(&b, 0x2FU | (uint64_t)(width - 1U) << 8U | (uint64_t)(height - 1U) << 22U | (uint64_t)has_alpha << 36U,
+                40);
 
     wt_marks marks = wt_mark(p, width, height);
     wt_palette *l = calloc(1, sizeof *l);
-    wt_tuning tuning = {.key_pixels = 4, .literal_bits = 4, .lazy = 1};
+    wt_tuning tuning = {.key_pixels = 4, .literal_bits = 4, .lazy = 1, .patience = 5, .stride = 8};
     wt_coding coding = {.most_groups = (uint32_t)wt_option("GROUPS", 24), .is_main = 1};
     if (collect_colours(l, p, marks.left, count)) {
         write_palette(&b, l);
@@ -170,6 +170,13 @@ uint8_t *wt_write(const uint8_t *pixels, uint32_t width, uint32_t height, uint32
             p = left;
             wt_marks_free(marks);
             marks = wt_mark(p, width, height);
+        }
+        if (share >= (uint32_t)wt_option("NOISY", 20)) {
+            tuning.key_pixels = (uint32_t)wt_option("NKEY", 4);
+            tuning.lazy = wt_option("NLAZY", 1);
+            tuning.patience = (uint32_t)wt_option("PAT", 3);
+            tuning.stride = (uint32_t)wt_option("STRIDE", 30);
+            tuning.literal_bits = (uint32_t)wt_option("NLIT", 8);
         }
         coding.cache_bits = share < (uint32_t)wt_option("SHARE", 80) ? (uint32_t)wt_option("CACHE", 10) : 0U;
     }

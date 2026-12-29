@@ -26,7 +26,7 @@ typedef struct wt_prefix_scratch {
  * that occur. When fewer than two do, all lengths are 0.
  */
 void wt_prefix_assign_lengths(const uint32_t *freq, uint32_t symbols, uint32_t max_bits, wt_prefix_code *codes,
-                               wt_prefix_scratch scratch);
+                              wt_prefix_scratch scratch);
 
 /* Numbers the codes from their lengths. */
 void wt_prefix_assign_bits(wt_prefix_code *codes, uint32_t symbols);

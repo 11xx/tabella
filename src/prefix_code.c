@@ -11,7 +11,7 @@ static int by_frequency(const void *a, const void *b) {
 
 /* Merges the two lightest nodes until one is left, then moves leaves below max_bits until the lengths make a code. */
 void wt_prefix_assign_lengths(const uint32_t *freq, uint32_t symbols, uint32_t max_bits, wt_prefix_code *codes,
-                               wt_prefix_scratch scratch) {
+                              wt_prefix_scratch scratch) {
     uint64_t *leaves = scratch.leaves; /* frequency above, symbol below */
     uint64_t *weight = scratch.weight;
     uint16_t *parent = scratch.parent;

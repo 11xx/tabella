@@ -34,7 +34,7 @@ typedef struct codes {
 
 /* A symbol of the stream: a pixel, a place in the cache or a copy, and where it begins. */
 typedef struct token {
-    uint32_t value;  /* the pixel, the place, or the code of the distance */
+    uint32_t value; /* the pixel, the place, or the code of the distance */
     uint32_t length; /* 0 for a pixel, IN_CACHE, or the length of a copy */
 } token;
 
@@ -318,7 +318,9 @@ static inline void write_token(wt_bits *b, const codes *k, token t) {
         wt_prefix_code a = k->alpha[t.value >> 24U];
         wt_bits_put(b, (uint64_t)g.bits | (uint64_t)r.bits << g.len | (uint64_t)l.bits << (g.len + r.len),
                     (uint32_t)g.len + r.len + l.len);
-        wt_bits_put(b, a.bits, a.len);
+        if (a.len != 0U) {
+            wt_bits_put(b, a.bits, a.len);
+        }
     } else if (t.length == IN_CACHE) {
         wt_prefix_code g = k->green[FIRST_CACHED + t.value];
         wt_bits_put(b, g.bits, g.len);
@@ -539,7 +541,7 @@ void wt_write_image(wt_bits *b, const uint32_t *pixels, uint32_t width, uint32_t
     counts *c = calloc(coding.most_groups, sizeof *c);
     uint32_t groups = 1;
     if (tiles > 1U) {
-        uint16_t(*traits)[TRAITS] = calloc(tiles, sizeof *traits);
+        uint16_t (*traits)[TRAITS] = calloc(tiles, sizeof *traits);
         place at = {.width = width, .across = across, .tile_bits = tile_bits};
         for (uint32_t t = 0; t < count; ++t) {
             count_traits(traits[place_tile(&at)], tokens[t]);
@@ -602,7 +604,8 @@ void wt_write_image(wt_bits *b, const uint32_t *pixels, uint32_t width, uint32_t
 
 void wt_write_small(wt_bits *b, const uint32_t *pixels, uint32_t width, uint32_t height) {
     wt_marks marks = wt_mark(pixels, width, height);
-    wt_steps steps = wt_find(pixels, marks, width, height, (wt_tuning){.literal_bits = 3, .key_pixels = 4, .lazy = 1});
+    wt_steps steps = wt_find(pixels, marks, width, height,
+                             (wt_tuning){.literal_bits = 3, .key_pixels = 4, .lazy = 1, .patience = 5});
     wt_write_image(b, pixels, width, height, steps, (wt_coding){.most_groups = 1});
     free(steps.at);
     wt_marks_free(marks);

@@ -1,0 +1,117 @@
+/* random first count [folder]: writes random pictures and reads them back with libwebp. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <webp/decode.h>
+
+#include "../src/webp.h"
+
+static uint64_t state;
+static uint32_t any(uint32_t below) {
+    state = state * UINT64_C(6364136223846793005) + 1442695040888963407U;
+    return (uint32_t)((state >> 33U) % below);
+}
+
+static void draw(uint8_t *p, uint32_t w, uint32_t h, uint32_t n) {
+    uint32_t kind = any(7);
+    uint32_t colours = 1U + any(any(2) != 0U ? 20 : 400);
+    uint8_t (*set)[4] = malloc(sizeof *set * colours);
+    for (uint32_t c = 0; c < colours; ++c) {
+        for (uint32_t k = 0; k < 4U; ++k) {
+            set[c][k] = (uint8_t)any(256);
+        }
+        if (any(3) != 0U) {
+            set[c][3] = 255;
+        }
+    }
+    uint32_t cell = 1U + any(12);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            uint8_t *q = p + ((size_t)y * w + x) * n;
+            const uint8_t *c = set[any(colours)];
+            uint8_t made[4] = {c[0], c[1], c[2], c[3]};
+            switch (kind) {
+            case 0:
+                break;
+            case 1:
+                memcpy(made, set[(x / cell + y / cell * 7U) % colours], 4);
+                break;
+            case 2:
+                memcpy(made, set[any(20) == 0U ? any(colours) : 0U], 4);
+                break;
+            case 3: /* slopes with a little noise */
+                made[0] = (uint8_t)(x * 2U + any(3));
+                made[1] = (uint8_t)(x + y + any(3));
+                made[2] = (uint8_t)(y * 3U + any(3));
+                break;
+            case 4: /* half slopes, half cells */
+                if (x > w / 2U) {
+                    made[0] = (uint8_t)(x + any(4));
+                    made[1] = (uint8_t)(y + any(4));
+                    made[2] = (uint8_t)(x + y);
+                } else {
+                    memcpy(made, set[(x / cell) % colours], 4);
+                }
+                break;
+            case 5: /* repeats from further up */
+                if (y > cell && any(50) != 0U) {
+                    memcpy(made, q - (size_t)cell * w * n, n);
+                }
+                break;
+            default:
+                memcpy(made, set[(x % 9U * (y % 11U)) % colours], 4);
+                break;
+            }
+            memcpy(q, made, n);
+        }
+    }
+    free(set);
+}
+
+int main(int argc, char **argv) {
+    uint32_t first = argc > 1 ? (uint32_t)atoi(argv[1]) : 0;
+    uint32_t count = argc > 2 ? (uint32_t)atoi(argv[2]) : 1000;
+    for (uint32_t s = first; s < first + count; ++s) {
+        state = s * UINT64_C(0x9E3779B97F4A7C15) + 1U;
+        any(2);
+        uint32_t most = any(8) == 0U ? 700 : any(2) != 0U ? 90 : 12;
+        uint32_t w = 1U + any(most);
+        uint32_t h = 1U + any(most);
+        if (any(300) == 0U) {
+            w = 16383;
+            h = 1U + any(9);
+        } else if (any(300) == 0U) {
+            h = 16383;
+            w = 1U + any(9);
+        }
+        uint32_t n = 3U + any(2);
+        size_t bytes = (size_t)w * h * n;
+        uint8_t *p = malloc(bytes);
+        draw(p, w, h, n);
+        size_t size = 0;
+        uint8_t *file = wt_write(p, w, h, n, &size);
+        int rw = 0;
+        int rh = 0;
+        uint8_t *back = n == 4U ? WebPDecodeRGBA(file, size, &rw, &rh) : WebPDecodeRGB(file, size, &rw, &rh);
+        if (back == NULL || (uint32_t)rw != w || (uint32_t)rh != h || memcmp(back, p, bytes) != 0) {
+            printf("picture %u: %ux%ux%u %s\n", s, w, h, n, back == NULL ? "unreadable" : "wrong");
+            return 1;
+        }
+        if (argc > 3) {
+            char path[4096];
+            snprintf(path, sizeof path, "%s/%u.webp", argv[3], s);
+            FILE *f = fopen(path, "wb");
+            fwrite(file, 1, size, f);
+            fclose(f);
+            snprintf(path, sizeof path, "%s/%u.%s", argv[3], s, n == 4U ? "rgba" : "rgb24");
+            f = fopen(path, "wb");
+            fwrite(p, 1, bytes, f);
+            fclose(f);
+        }
+        WebPFree(back);
+        free(file);
+        free(p);
+    }
+    printf("%u pictures from %u: all the same\n", count, first);
+    return 0;
+}
