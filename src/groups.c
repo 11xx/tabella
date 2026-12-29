@@ -234,7 +234,7 @@ uint32_t wt_groups_join(wt_pool *pool, wt_counts *c, uint32_t groups, uint32_t g
     joining j = {.c = c, .groups = groups, .greens = greens};
     uint32_t into[WT_MOST_GROUPS];
     for (uint32_t i = 0; i < LOGS; ++i) {
-        j.logs.of[i] = log2f(1.0F + (float)i / LOGS);
+        j.logs.of[i] = log2f(1.0F + (float)i / (float)LOGS);
     }
     for (uint32_t g = 0; g < groups; ++g) {
         into[g] = g;

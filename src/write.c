@@ -21,6 +21,7 @@ enum {
     SPARE = 16, /* pixels before and behind the picture that vector code may read */
     BAND = 64, /* rows that a thread takes at a time */
     MOST_GUESSED = 80, /* percent of tiles, from which on no colours are kept */
+    LEAST_GUESSED = 3, /* percent; fewer do not pay for the extra pass over all pixels when reading */
     NOISY = 20, /* percent of tiles that are guessed */
     THREAD_PIXELS = 1 << 18, /* so many for each thread make it worth its start */
     USUAL_THREADS = 8,
@@ -204,6 +205,16 @@ typedef struct job {
     wt_out out;
 } job;
 
+/* Room for pixels with SPARE around them, which are 0. Null without memory. */
+static uint32_t *pixels_new(uint32_t size) {
+    uint32_t *memory = malloc(((size_t)size + 2U * SPARE) * sizeof *memory);
+    if (memory != NULL) {
+        memset(memory, 0, SPARE * sizeof *memory);
+        memset(memory + SPARE + size, 0, SPARE * sizeof *memory);
+    }
+    return memory;
+}
+
 /* Says how tiles are guessed, and takes what that leaves for the pixels. */
 static bool guess_tiles(job *j, uint32_t *share) {
     const uint32_t across = (j->width + WT_GUESS_SIDE - 1U) >> WT_GUESS_BITS;
@@ -215,11 +226,11 @@ static bool guess_tiles(job *j, uint32_t *share) {
     bool is_fine = modes != NULL && map != NULL &&
                    wt_choose_guesses(j->pool, j->pixels, j->width, j->height, j->marks, modes, &guessed);
     *share = guessed * 100U / tiles;
-    if (is_fine && guessed != 0U) {
+    if (is_fine && *share >= LEAST_GUESSED) {
         for (uint32_t t = 0; t < tiles; ++t) {
             map[t] = 0xFF000000U | (uint32_t)modes[t] << 8U;
         }
-        uint32_t *left = calloc((size_t)j->size + 2U * SPARE, sizeof *left);
+        uint32_t *left = pixels_new(j->size);
         is_fine = left != NULL && wt_out_reserve(&j->out, 8);
         if (is_fine) {
             wt_bits_put(&j->out.bits, 1U | (WT_GUESS_BITS - 2U) << 3U, 6);
@@ -229,6 +240,8 @@ static bool guess_tiles(job *j, uint32_t *share) {
             j->memory = left;
             j->pixels = left + SPARE;
             wt_mark(j->pool, j->pixels, j->width, j->height, j->marks);
+        } else {
+            free(left);
         }
     }
     free(modes);
@@ -271,7 +284,7 @@ static bool write_changes(job *j, wt_image *image) {
 
 static bool write_file(job *j, const webptrial_picture *picture) {
     const uint32_t words = wt_marks_words(j->size);
-    j->memory = malloc(((size_t)j->size + 2U * SPARE) * sizeof *j->memory);
+    j->memory = pixels_new(j->size);
     j->mark_memory = malloc((size_t)words * 2U * sizeof *j->mark_memory);
     j->palette = calloc(1, sizeof *j->palette);
     taking *t = malloc(sizeof *t);
@@ -280,8 +293,6 @@ static bool write_file(job *j, const webptrial_picture *picture) {
         free(t);
         return false;
     }
-    memset(j->memory, 0, SPARE * sizeof *j->memory);
-    memset(j->memory + SPARE + j->size, 0, SPARE * sizeof *j->memory);
     j->pixels = j->memory + SPARE;
     j->marks = (wt_marks){.left = j->mark_memory, .above = j->mark_memory + words};
     const uint32_t bands = (j->height + BAND - 1U) / BAND;

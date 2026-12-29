@@ -34,9 +34,19 @@ static result call(int who, const uint8_t *p, uint32_t w, uint32_t h, uint32_t n
     titellus_options one = {.threads = 1};
     titellus_info info;
     double t = now();
-    if (who == 0) {
-        file = wt_write(p, w, h, n, &r.size);
-    } else if (who == 1) {
+    const webptrial_options threads = {.threads = who == 0 ? 1U : 8U};
+    const int is_mine = who == 0 || who == 4;
+    const int is_titellus = who == 1 || who == 5;
+    webptrial_layout own = n == 4U ? WEBPTRIAL_RGBA : WEBPTRIAL_RGB;
+    if (who == 5) {
+        one.threads = 8;
+    }
+    if (is_mine) {
+        webptrial_picture picture = {.pixels = p, .stride = (size_t)w * n, .width = w, .height = h, .layout = own};
+        if (webptrial_write(&picture, &threads, &file, &r.size) != WEBPTRIAL_OK) {
+            return r;
+        }
+    } else if (is_titellus) {
         titellus_picture picture = {.pixels = p, .stride = (size_t)w * n, .width = w, .height = h, .layout = layout};
         if (titellus_write(&picture, &one, &file, &r.size) != TITELLUS_OK) {
             return r;
@@ -45,7 +55,7 @@ static result call(int who, const uint8_t *p, uint32_t w, uint32_t h, uint32_t n
         WebPConfig c;
         WebPPicture a;
         WebPConfigInit(&c);
-        WebPConfigLosslessPreset(&c, who == 2 ? 0 : who == 3 ? 3 : 6);
+        WebPConfigLosslessPreset(&c, who == 2 ? 0 : 6);
         c.exact = 1;
         WebPPictureInit(&a);
         a.use_argb = 1;
@@ -64,7 +74,11 @@ static result call(int who, const uint8_t *p, uint32_t w, uint32_t h, uint32_t n
     }
     r.write = now() - t;
     t = now();
-    if (who == 1) {
+    if (is_mine) {
+        if (webptrial_read_new(file, r.size, &threads, own, &back, NULL) != WEBPTRIAL_OK) {
+            return r;
+        }
+    } else if (is_titellus) {
         if (titellus_read_new(file, r.size, &one, layout, &back, &info) != TITELLUS_OK) {
             return r;
         }
@@ -83,7 +97,7 @@ static int by_size(const void *a, const void *b) {
 }
 
 int main(int argc, char **argv) {
-    static const char *const names[] = {"trial", "titellus", "webp-0", "webp-3", "webp-6"};
+    static const char *const names[] = {"preview", "titellus", "webp-0", "webp-6", "preview@8", "titellus@8"};
     int rounds = atoi(argv[1]);
     for (int a = 2; a < argc; ++a) {
         FILE *f = fopen(argv[a], "rb");
@@ -97,13 +111,13 @@ int main(int argc, char **argv) {
             return 1;
         }
         fclose(f);
-        double writes[5][64];
-        double reads[5][64];
-        result last[5];
-        int turns[5] = {0};
+        double writes[6][64];
+        double reads[6][64];
+        result last[6];
+        int turns[6] = {0};
         for (int r = 0; r < rounds; ++r) {
-            for (int who = 0; who < 5; ++who) {
-                if (who >= 3 && r > 0 && last[who].write > 200) {
+            for (int who = 0; who < 6; ++who) {
+                if (who == 3 && r > 0 && last[who].write > 200) {
                     continue; /* slow ones are steady enough */
                 }
                 int ends[2];
@@ -125,7 +139,7 @@ int main(int argc, char **argv) {
                 reads[who][turns[who]++] = last[who].read;
             }
         }
-        for (int who = 0; who < 5; ++who) {
+        for (int who = 0; who < 6; ++who) {
             qsort(writes[who], (size_t)turns[who], sizeof(double), by_size);
             qsort(reads[who], (size_t)turns[who], sizeof(double), by_size);
             printf("%s\t%s\t%zu\t%.3f\t%.3f\t%d\n", strrchr(argv[a], '/') + 1, names[who], last[who].size,
