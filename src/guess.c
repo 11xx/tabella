@@ -68,17 +68,28 @@ static uint32_t guess_plainly(uint32_t mode, const uint32_t *p, uint32_t width) 
     const uint32_t right = above[1];
     uint32_t made = 0;
     switch (mode) {
-    case 1: return left;
-    case 2: return top;
-    case 3: return right;
-    case 4: return corner;
-    case 5: return mean(mean(left, right), top);
-    case 6: return mean(left, corner);
-    case 7: return mean(left, top);
-    case 8: return mean(corner, top);
-    case 9: return mean(top, right);
-    case 10: return mean(mean(left, corner), mean(top, right));
-    case 11: return (apart(top, corner) < apart(left, corner)) ? left : top;
+    case 1:
+        return left;
+    case 2:
+        return top;
+    case 3:
+        return right;
+    case 4:
+        return corner;
+    case 5:
+        return mean(mean(left, right), top);
+    case 6:
+        return mean(left, corner);
+    case 7:
+        return mean(left, top);
+    case 8:
+        return mean(corner, top);
+    case 9:
+        return mean(top, right);
+    case 10:
+        return mean(mean(left, corner), mean(top, right));
+    case 11:
+        return (apart(top, corner) < apart(left, corner)) ? left : top;
     case 12:
         for (uint32_t s = 0; s < 32U; s += 8U) {
             made |= clamped(part(left, s) + part(top, s) - part(corner, s)) << s;
@@ -90,7 +101,8 @@ static uint32_t guess_plainly(uint32_t mode, const uint32_t *p, uint32_t width) 
             made |= clamped(a + (a - part(corner, s)) / 2) << s;
         }
         return made;
-    default: return 0xFF000000U;
+    default:
+        return 0xFF000000U;
     }
 }
 
@@ -155,20 +167,34 @@ static inline WT_AVX2 __m256i guess_quickly(uint32_t mode, const uint32_t *p, ui
     const __m256i c = load(p - width - 1);
     const __m256i r = load(p - width + 1);
     switch (mode) {
-    case 1: return l;
-    case 2: return t;
-    case 3: return r;
-    case 4: return c;
-    case 5: return mean_of(mean_of(l, r), t);
-    case 6: return mean_of(l, c);
-    case 7: return mean_of(l, t);
-    case 8: return mean_of(c, t);
-    case 9: return mean_of(t, r);
-    case 10: return mean_of(mean_of(l, c), mean_of(t, r));
-    case 11: return _mm256_blendv_epi8(t, l, _mm256_cmpgt_epi32(sum_apart(l, c), sum_apart(t, c)));
-    case 12: return full_guess(l, t, c);
-    case 13: return half_guess(l, t, c);
-    default: return _mm256_set1_epi32((int)0xFF000000U);
+    case 1:
+        return l;
+    case 2:
+        return t;
+    case 3:
+        return r;
+    case 4:
+        return c;
+    case 5:
+        return mean_of(mean_of(l, r), t);
+    case 6:
+        return mean_of(l, c);
+    case 7:
+        return mean_of(l, t);
+    case 8:
+        return mean_of(c, t);
+    case 9:
+        return mean_of(t, r);
+    case 10:
+        return mean_of(mean_of(l, c), mean_of(t, r));
+    case 11:
+        return _mm256_blendv_epi8(t, l, _mm256_cmpgt_epi32(sum_apart(l, c), sum_apart(t, c)));
+    case 12:
+        return full_guess(l, t, c);
+    case 13:
+        return half_guess(l, t, c);
+    default:
+        return _mm256_set1_epi32((int)0xFF000000U);
     }
 }
 
@@ -182,8 +208,8 @@ static inline WT_AVX2 uint32_t steps_quickly(uint32_t mode, const uint32_t *p, u
     for (uint32_t x = 0; x < count; x += 8U) {
         const __m256i rest = _mm256_abs_epi8(_mm256_sub_epi8(load(p + x), guess_quickly(mode, p + x, width)));
         const __m256i high = _mm256_and_si256(_mm256_srli_epi16(rest, 4), low);
-        const __m256i steps = _mm256_max_epu8(_mm256_shuffle_epi8(small, _mm256_and_si256(rest, low)),
-                                              _mm256_shuffle_epi8(large, high));
+        const __m256i steps =
+            _mm256_max_epu8(_mm256_shuffle_epi8(small, _mm256_and_si256(rest, low)), _mm256_shuffle_epi8(large, high));
         sum = _mm256_add_epi64(sum, _mm256_sad_epu8(steps, _mm256_setzero_si256()));
     }
     const __m128i two = _mm_add_epi64(_mm256_castsi256_si128(sum), _mm256_extracti128_si256(sum, 1));
@@ -193,7 +219,8 @@ static inline WT_AVX2 uint32_t steps_quickly(uint32_t mode, const uint32_t *p, u
 #define EACH(DO) DO(0) DO(1) DO(2) DO(3) DO(4) DO(5) DO(6) DO(7) DO(8) DO(9) DO(10) DO(11) DO(12) DO(13)
 
 #define STEPS_CASE(M)                                                                                                  \
-    case M: return steps_quickly(M, p, width, count);
+    case M:                                                                                                            \
+        return steps_quickly(M, p, width, count);
 #define ROW_CASE(M)                                                                                                    \
     case M:                                                                                                            \
         for (; x + 8U <= count; x += 8U) {                                                                             \

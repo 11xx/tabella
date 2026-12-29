@@ -88,7 +88,8 @@ int main(int argc, char **argv) {
         for (int r = 0; r < rounds; ++r) {
             uint8_t *b = NULL;
             double t = now();
-            webptrial_status st = webptrial_read_new(file, size, NULL, head[3] == 4U ? WEBPTRIAL_RGBA : WEBPTRIAL_RGB, &b, NULL);
+            webptrial_status st =
+                webptrial_read_new(file, size, NULL, head[3] == 4U ? WEBPTRIAL_RGBA : WEBPTRIAL_RGB, &b, NULL);
             t = now() - t;
             mine = t < mine ? t : mine;
             if (st != WEBPTRIAL_OK || memcmp(b, pixels, bytes) != 0) {

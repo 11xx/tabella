@@ -98,7 +98,7 @@ static void sort_task(void *context, uint32_t worker, uint32_t index) {
     const uint32_t to = (s->count - from < CHUNK) ? s->count : from + CHUNK;
     for (uint32_t f = from; f < to; ++f) {
         s->group[s->filled[f]] =
-            (uint8_t)cheapest(&s->traits[s->filled[f]], (const int16_t(*)[WT_TRAITS])s->cost, s->groups);
+            (uint8_t)cheapest(&s->traits[s->filled[f]], (const int16_t (*)[WT_TRAITS])s->cost, s->groups);
     }
 }
 
@@ -129,7 +129,7 @@ uint32_t wt_groups_sort(wt_pool *pool, const wt_traits *traits, uint32_t tiles, 
         memset(sums, 0, sizeof sums);
         for (uint32_t f = 0; f < s.count; f += sampled) {
             const wt_traits *t = &traits[filled[f]];
-            uint32_t *sum = sums[cheapest(t, (const int16_t(*)[WT_TRAITS])s.cost, s.groups)];
+            uint32_t *sum = sums[cheapest(t, (const int16_t (*)[WT_TRAITS])s.cost, s.groups)];
             for (uint32_t k = 0; k < WT_TRAITS; ++k) {
                 sum[k] += t->of[k];
             }

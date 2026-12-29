@@ -121,9 +121,9 @@ static WT_AVX2 uint32_t take_quickly(uint32_t *to, const uint8_t *from, uint32_t
             _mm256_storeu_si256((__m256i *)(void *)(to + x), p);
         }
     } else {
-        const __m256i order =
-            _mm256_broadcastsi128_si256(is_blue_first ? _mm_setr_epi8(0, 1, 2, -1, 3, 4, 5, -1, 6, 7, 8, -1, 9, 10, 11, -1)
-                                                      : _mm_setr_epi8(2, 1, 0, -1, 5, 4, 3, -1, 8, 7, 6, -1, 11, 10, 9, -1));
+        const __m256i order = _mm256_broadcastsi128_si256(
+            is_blue_first ? _mm_setr_epi8(0, 1, 2, -1, 3, 4, 5, -1, 6, 7, 8, -1, 9, 10, 11, -1)
+                          : _mm_setr_epi8(2, 1, 0, -1, 5, 4, 3, -1, 8, 7, 6, -1, 11, 10, 9, -1));
         for (; x + 10U <= width; x += 8U) {
             const uint8_t *s = from + (size_t)x * 3U;
             const __m256i p =
@@ -153,8 +153,8 @@ static uint32_t take_row(uint32_t *to, const uint8_t *from, uint32_t width, webp
     for (; x < width; ++x) {
         const uint8_t *s = from + (size_t)x * bytes;
         const uint32_t alpha = has_alpha ? s[3] : 255U;
-        to[x] = alpha << 24U | (uint32_t)s[is_blue_first ? 2 : 0] << 16U | (uint32_t)s[1] << 8U |
-                s[is_blue_first ? 0 : 2];
+        to[x] =
+            alpha << 24U | (uint32_t)s[is_blue_first ? 2 : 0] << 16U | (uint32_t)s[1] << 8U | s[is_blue_first ? 0 : 2];
         all &= to[x];
     }
     return all;

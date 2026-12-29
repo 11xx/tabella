@@ -195,6 +195,9 @@ static void find_task(void *context, uint32_t worker, uint32_t index) {
     worker_state *state = &w->workers[worker];
     strip *s = &w->strips[index];
     const uint32_t size = s->to - s->from;
+    if (atomic_load_explicit(&w->has_failed, memory_order_relaxed)) {
+        return; /* a strip may need what the one before it left */
+    }
     if (state->steps.at == NULL) {
         state->steps.at = malloc(((size_t)w->strips[0].to + 1U) * sizeof *state->steps.at);
         state->memory.recent = calloc(WT_RECENT, sizeof *state->memory.recent);
@@ -398,6 +401,10 @@ static bool write_strips(writing *w, wt_pool *pool, wt_out *o, uint32_t groups, 
     }
     for (uint32_t g = 0; g < groups; ++g) {
         wt_codes_write(o, &w->workers[0].counts[g], greens, &codes[g]);
+    }
+    if (o->has_failed) {
+        free(codes);
+        return false;
     }
     w->codes = codes;
     wt_pool_run(pool, w->strip_count, write_task, w);

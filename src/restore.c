@@ -165,10 +165,22 @@ UNDO(undo_half, half_guess((p - 1)[i], above[i], (above - 1)[i]))
 #endif
 
 static const undo_guess guesses[GUESSES] = {
-    undo_black,         undo_left,          undo_top,           undo_top_right,
-    undo_top_left,      undo_mean_left_right_top, undo_mean_left_corner, undo_mean_left_top,
-    undo_mean_top_left, undo_mean_top_right, undo_mean_all,     undo_nearer,
-    undo_full,          undo_half,          undo_black,         undo_black,
+    undo_black,
+    undo_left,
+    undo_top,
+    undo_top_right,
+    undo_top_left,
+    undo_mean_left_right_top,
+    undo_mean_left_corner,
+    undo_mean_left_top,
+    undo_mean_top_left,
+    undo_mean_top_right,
+    undo_mean_all,
+    undo_nearer,
+    undo_full,
+    undo_half,
+    undo_black,
+    undo_black,
 };
 
 static uint32_t tiles_across(const wt_change *c) {
@@ -241,10 +253,18 @@ void wt_restore_row(wt_changes *c, uint32_t y, uint32_t *row) {
     for (uint32_t i = c->count; i-- > 0U;) {
         const wt_change *change = &c->at[i];
         switch (change->kind) {
-        case WT_GUESS: undo_guesses(change, c->above, y, row); break;
-        case WT_CROSS: undo_cross(change, y, row); break;
-        case WT_GREEN: undo_green(row, change->width); break;
-        case WT_COLOURS: undo_colours(change, row); break;
+        case WT_GUESS:
+            undo_guesses(change, c->above, y, row);
+            break;
+        case WT_CROSS:
+            undo_cross(change, y, row);
+            break;
+        case WT_GREEN:
+            undo_green(row, change->width);
+            break;
+        case WT_COLOURS:
+            undo_colours(change, row);
+            break;
         }
     }
 }
@@ -254,9 +274,9 @@ void wt_restore_row(wt_changes *c, uint32_t y, uint32_t *row) {
 static WT_AVX2 uint32_t store_quickly(const uint32_t *row, uint32_t width, uint32_t bytes, bool is_blue_first,
                                       bool is_opaque, uint8_t *out) {
     const __m256i opaque = _mm256_set1_epi32(is_opaque ? (int)0xFF000000U : 0);
-    const __m256i order =
-        _mm256_broadcastsi128_si256(is_blue_first ? _mm_setr_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
-                                                  : _mm_setr_epi8(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15));
+    const __m256i order = _mm256_broadcastsi128_si256(
+        is_blue_first ? _mm_setr_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
+                      : _mm_setr_epi8(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15));
     const __m256i closer =
         _mm256_broadcastsi128_si256(_mm_setr_epi8(0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, -1, -1, -1, -1));
     uint32_t x = 0;
@@ -270,8 +290,7 @@ static WT_AVX2 uint32_t store_quickly(const uint32_t *row, uint32_t width, uint3
     }
     const __m256i three = _mm256_shuffle_epi8(order, closer);
     for (; x + 10U <= width; x += 8U) {
-        const __m256i p =
-            _mm256_shuffle_epi8(_mm256_loadu_si256((const __m256i *)(const void *)(row + x)), three);
+        const __m256i p = _mm256_shuffle_epi8(_mm256_loadu_si256((const __m256i *)(const void *)(row + x)), three);
         _mm_storeu_si128((__m128i *)(void *)(out + (size_t)x * 3U), _mm256_castsi256_si128(p));
         const __m128i high = _mm256_extracti128_si256(p, 1);
         memcpy(out + (size_t)x * 3U + 12U, &high, 12);

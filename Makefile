@@ -31,6 +31,10 @@ $(OUT)/tests/%: tests/%.c $(LIBRARY) Makefile
 	@mkdir -p $(@D)
 	$(CC) $(FLAGS) $< $(LIBRARY) -o $@ -lwebp -lm
 
+$(OUT)/tests/no_memory: tests/no_memory.c $(LIBRARY) Makefile
+	@mkdir -p $(@D)
+	$(CC) $(FLAGS) $< $(LIBRARY) -o $@ -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc -lm
+
 try: $(OUT)/tests/try $(OUT)/tests/time_read
 
 # Writes random pictures and reads them back, with the sanitizers on. Another FIRST gives other pictures.
@@ -39,6 +43,20 @@ COUNT ?= 1000
 random:
 	$(MAKE) --no-print-directory OUT=$(OUT)/sanitized CFLAGS='-O1 -g $(SANITIZERS)' $(OUT)/sanitized/tests/random
 	$(OUT)/sanitized/tests/random $(FIRST) $(COUNT)
+
+# Reads broken files, 24 from each of two writers' files of a picture.
+damage:
+	$(MAKE) --no-print-directory OUT=$(OUT)/sanitized CFLAGS='-O1 -g $(SANITIZERS)' $(OUT)/sanitized/tests/damage
+	$(OUT)/sanitized/tests/damage $(FIRST) $(COUNT)
+
+# Lets clang's libFuzzer look for files that reach new code, for this many seconds.
+FUZZ_SECONDS ?= 600
+fuzz:
+	@mkdir -p $(OUT)/fuzz/corpus
+	clang -std=c11 -D_POSIX_C_SOURCE=200809L -O1 -g -Iinclude -Isrc -pthread -fsanitize=fuzzer $(SANITIZERS) \
+	    tests/fuzz_read.c $(wildcard src/*.c) -o $(OUT)/fuzz/fuzz_read
+	$(OUT)/fuzz/fuzz_read -max_len=20000 -timeout=20 -max_total_time=$(FUZZ_SECONDS) \
+	    -artifact_prefix=$(OUT)/fuzz/ $(OUT)/fuzz/corpus
 
 TITELLUS ?= $(HOME)/code/titellus
 TITELLUS_LIB ?= $(HOME)/.cache/webp-trial/titellus/libtitellus.a
@@ -55,4 +73,4 @@ clean:
 
 -include $(OBJECTS:.o=.d)
 
-.PHONY: all try random race format clean
+.PHONY: all try random damage fuzz race format clean

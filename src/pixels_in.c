@@ -131,7 +131,8 @@ static inline void remember(uint32_t *cache, uint32_t shift, const uint32_t *p, 
     cache[slot_of(p[0], shift)] = p[0];
     uint32_t i = 1;
     for (; i + 8U <= count; i += 8U) {
-        if (goes_on((const uint8_t *)(const void *)(p + i), 4) && goes_on((const uint8_t *)(const void *)(p + i + 4), 4)) {
+        if (goes_on((const uint8_t *)(const void *)(p + i), 4) &&
+            goes_on((const uint8_t *)(const void *)(p + i + 4), 4)) {
             continue;
         }
         for (uint32_t k = i; k < i + 8U; ++k) {

@@ -30,8 +30,7 @@ static uint32_t number_at(const uint8_t *p) {
 static webptrial_status find_pixels(const uint8_t *file, size_t size, chunks *out) {
     *out = (chunks){0};
     const size_t head = (size < 12U) ? size : 12U;
-    if (memcmp(file, "RIFF", (head < 4U) ? head : 4U) != 0 ||
-        (head > 8U && memcmp(file + 8, "WEBP", head - 8U) != 0)) {
+    if (memcmp(file, "RIFF", (head < 4U) ? head : 4U) != 0 || (head > 8U && memcmp(file + 8, "WEBP", head - 8U) != 0)) {
         return WEBPTRIAL_NOT_WEBP;
     }
     if (size < 12U) {
@@ -358,9 +357,12 @@ static webptrial_status read_picture(const chunks *c, const webptrial_info *info
     free(r->changes.above);
     free(r);
     switch (result) {
-    case WT_FINE: return WEBPTRIAL_OK;
-    case WT_FULL: return (memory != 0U) ? WEBPTRIAL_TOO_LARGE : WEBPTRIAL_NO_MEMORY;
-    case WT_BROKEN: break;
+    case WT_FINE:
+        return WEBPTRIAL_OK;
+    case WT_FULL:
+        return (memory != 0U) ? WEBPTRIAL_TOO_LARGE : WEBPTRIAL_NO_MEMORY;
+    case WT_BROKEN:
+        break;
     }
     (void)is_over;
     return c->is_whole ? WEBPTRIAL_DAMAGED : WEBPTRIAL_CUT_OFF;
@@ -436,14 +438,22 @@ void webptrial_free(void *memory) {
 
 const char *webptrial_status_text(webptrial_status status) {
     switch (status) {
-    case WEBPTRIAL_OK: return "it worked";
-    case WEBPTRIAL_NO_MEMORY: return "there is not enough memory";
-    case WEBPTRIAL_BAD_ARGUMENT: return "an argument makes no sense";
-    case WEBPTRIAL_TOO_LARGE: return "it is larger than the format or a limit allows";
-    case WEBPTRIAL_NOT_WEBP: return "this is not a WebP file";
-    case WEBPTRIAL_CUT_OFF: return "the file ends too early";
-    case WEBPTRIAL_DAMAGED: return "the file is damaged";
-    case WEBPTRIAL_UNSUPPORTED: return "the file is lossy or moves, which this library does not read";
+    case WEBPTRIAL_OK:
+        return "it worked";
+    case WEBPTRIAL_NO_MEMORY:
+        return "there is not enough memory";
+    case WEBPTRIAL_BAD_ARGUMENT:
+        return "an argument makes no sense";
+    case WEBPTRIAL_TOO_LARGE:
+        return "it is larger than the format or a limit allows";
+    case WEBPTRIAL_NOT_WEBP:
+        return "this is not a WebP file";
+    case WEBPTRIAL_CUT_OFF:
+        return "the file ends too early";
+    case WEBPTRIAL_DAMAGED:
+        return "the file is damaged";
+    case WEBPTRIAL_UNSUPPORTED:
+        return "the file is lossy or moves, which this library does not read";
     }
     return "unknown";
 }
