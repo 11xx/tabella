@@ -14,7 +14,7 @@ STRICT = -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Wpedantic -Wshadow -W
 FLAGS = $(STRICT) $(CFLAGS) $(WERROR) -ffp-contract=off -Iinclude -Isrc -fvisibility=hidden -pthread -MMD -MP
 SANITIZERS = -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 OBJECTS = $(patsubst src/%.c,$(OUT)/src/%.o,$(wildcard src/*.c))
-LIBRARY = $(OUT)/libwebptrial.a
+LIBRARY = $(OUT)/libtabella.a
 
 all: $(LIBRARY)
 
@@ -64,7 +64,7 @@ check-threads:
 	$(MAKE) --no-print-directory OUT=$(OUT)/thread WERROR=-Werror CFLAGS='-O1 -g -fsanitize=thread' \
 	    RANDOM_COUNT=60 $(OUT)/thread/random.txt
 check-header:
-	$(CXX) -std=c++20 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c++ include/webptrial.h
+	$(CXX) -std=c++20 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c++ include/tabella.h
 
 # Lets clang's libFuzzer look for files that reach new code, for this many seconds.
 FUZZ_SECONDS ?= 600
@@ -75,20 +75,20 @@ fuzz:
 	$(OUT)/fuzz/fuzz_read -max_len=20000 -timeout=20 -max_total_time=$(FUZZ_SECONDS) \
 	    -artifact_prefix=$(OUT)/fuzz/ $(OUT)/fuzz/corpus
 
-TITELLUS ?= $(HOME)/code/titellus
-TITELLUS_LIB ?= $(HOME)/.cache/webp-trial/titellus/libtitellus.a
+TITELLUS ?= ../titellus
+TITELLUS_LIB ?= $(TITELLUS)/build/libtitellus.a
 race: $(OUT)/tests/race
 $(OUT)/tests/race: tests/race.c $(LIBRARY) Makefile
 	@mkdir -p $(@D)
 	$(CC) $(FLAGS) -I$(TITELLUS)/include $< $(LIBRARY) $(TITELLUS_LIB) -o $@ -lwebp -lm
 
-install: $(LIBRARY) $(OUT)/webptrial.pc
+install: $(LIBRARY) $(OUT)/tabella.pc
 	install -d $(DESTDIR)$(INCLUDEDIR) $(DESTDIR)$(LIBDIR) $(DESTDIR)$(PKGCONFIGDIR)
-	install -m 644 include/webptrial.h $(DESTDIR)$(INCLUDEDIR)/
+	install -m 644 include/tabella.h $(DESTDIR)$(INCLUDEDIR)/
 	install -m 644 $(LIBRARY) $(DESTDIR)$(LIBDIR)/
-	install -m 644 $(OUT)/webptrial.pc $(DESTDIR)$(PKGCONFIGDIR)/
+	install -m 644 $(OUT)/tabella.pc $(DESTDIR)$(PKGCONFIGDIR)/
 
-$(OUT)/webptrial.pc: webptrial.pc.in VERSION Makefile always
+$(OUT)/tabella.pc: tabella.pc.in VERSION Makefile always
 	@mkdir -p $(@D)
 	sed -e 's|@PREFIX@|$(PREFIX)|' -e 's|@LIBDIR@|$(LIBDIR)|' -e 's|@INCLUDEDIR@|$(INCLUDEDIR)|' \
 	    -e 's|@VERSION@|$(VERSION)|' $< > $@

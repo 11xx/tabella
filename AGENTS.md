@@ -1,4 +1,4 @@
-# webptrial
+# tabella
 
 Public-domain C11 library that writes and reads lossless WebP, with no dependencies beyond libc and threads.
 

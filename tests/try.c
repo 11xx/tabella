@@ -5,7 +5,7 @@
 #include <time.h>
 #include <webp/decode.h>
 
-#include "webptrial.h"
+#include "tabella.h"
 
 static double now(void) {
     struct timespec t;
@@ -21,7 +21,7 @@ int main(int argc, char **argv) {
         first = 3;
     }
     int bad = 0;
-    webptrial_options options = {.threads = getenv("THREADS") != NULL ? (uint32_t)atoi(getenv("THREADS")) : 1U};
+    tabella_options options = {.threads = getenv("THREADS") != NULL ? (uint32_t)atoi(getenv("THREADS")) : 1U};
     for (int a = first; a < argc; ++a) {
         FILE *f = fopen(argv[a], "rb");
         uint32_t head[4];
@@ -40,15 +40,15 @@ int main(int argc, char **argv) {
         for (int r = 0; r < rounds; ++r) {
             free(file);
             double t = now();
-            webptrial_picture picture = {
+            tabella_picture picture = {
                 .pixels = pixels,
                 .stride = (size_t)head[1] * head[3],
                 .width = head[1],
                 .height = head[2],
-                .layout = head[3] == 4U ? WEBPTRIAL_RGBA : WEBPTRIAL_RGB,
+                .layout = head[3] == 4U ? TABELLA_RGBA : TABELLA_RGB,
             };
             file = NULL;
-            webptrial_write(&picture, &options, &file, &size);
+            tabella_write(&picture, &options, &file, &size);
             t = now() - t;
             least = t < least ? t : least;
         }
@@ -88,11 +88,11 @@ int main(int argc, char **argv) {
         for (int r = 0; r < rounds; ++r) {
             uint8_t *b = NULL;
             double t = now();
-            webptrial_status st =
-                webptrial_read_new(file, size, NULL, head[3] == 4U ? WEBPTRIAL_RGBA : WEBPTRIAL_RGB, &b, NULL);
+            tabella_status st =
+                tabella_read_new(file, size, NULL, head[3] == 4U ? TABELLA_RGBA : TABELLA_RGB, &b, NULL);
             t = now() - t;
             mine = t < mine ? t : mine;
-            if (st != WEBPTRIAL_OK || memcmp(b, pixels, bytes) != 0) {
+            if (st != TABELLA_OK || memcmp(b, pixels, bytes) != 0) {
                 printf("OWN READER WRONG\n");
                 bad = 1;
             }

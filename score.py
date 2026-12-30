@@ -7,7 +7,7 @@ env = dict(os.environ); timed = '-t' in sys.argv; short = '-s' in sys.argv
 for a in sys.argv[1:]:
     if '=' in a: k, v = a.split('=', 1); env[k] = v
 R = {}
-base = home + '/.local/cache/titellus/results/'
+base = os.environ.get('XDG_CACHE_HOME', home + '/.cache') + '/titellus/results/'
 for f in ['rivals-tune-again.tsv', 'rivals-tune-fast.tsv', 'rivals-tune-slow.tsv', 'quiet-tune.tsv']:
     for l in open(base + f):
         p = l.rstrip('\n').split('\t')

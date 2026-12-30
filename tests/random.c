@@ -7,7 +7,7 @@
 #include <webp/decode.h>
 #include <webp/encode.h>
 
-#include "webptrial.h"
+#include "tabella.h"
 
 static uint64_t state;
 static uint32_t any(uint32_t below) {
@@ -79,13 +79,13 @@ static int reads_same(const uint8_t *file, size_t size) {
     if (theirs == NULL) {
         return 0;
     }
-    webptrial_layout layout = (webptrial_layout)any(6);
-    uint32_t bytes = layout == WEBPTRIAL_RGB || layout == WEBPTRIAL_BGR ? 3U : 4U;
-    int is_blue_first = layout >= WEBPTRIAL_BGRA;
-    int has_alpha = layout == WEBPTRIAL_RGBA || layout == WEBPTRIAL_BGRA;
+    tabella_layout layout = (tabella_layout)any(6);
+    uint32_t bytes = layout == TABELLA_RGB || layout == TABELLA_BGR ? 3U : 4U;
+    int is_blue_first = layout >= TABELLA_BGRA;
+    int has_alpha = layout == TABELLA_RGBA || layout == TABELLA_BGRA;
     size_t stride = (size_t)w * bytes + (any(2) != 0U ? 0U : any(9));
     uint8_t *mine = malloc(stride * (size_t)(h - 1) + (size_t)w * bytes);
-    int same = webptrial_read(file, size, NULL, layout, mine, stride) == WEBPTRIAL_OK;
+    int same = tabella_read(file, size, NULL, layout, mine, stride) == TABELLA_OK;
     for (int y = 0; same && y < h; ++y) {
         for (int x = 0; x < w; ++x) {
             const uint8_t *a = theirs + ((size_t)y * (size_t)w + (size_t)x) * 4U;
@@ -150,18 +150,18 @@ int main(int argc, char **argv) {
         uint8_t *p = malloc(bytes);
         draw(p, w, h, n);
         size_t size = 0;
-        webptrial_picture picture = {.pixels = p, .stride = (size_t)w * n, .width = w, .height = h};
-        picture.layout = n == 4U ? WEBPTRIAL_RGBA : WEBPTRIAL_RGB;
+        tabella_picture picture = {.pixels = p, .stride = (size_t)w * n, .width = w, .height = h};
+        picture.layout = n == 4U ? TABELLA_RGBA : TABELLA_RGB;
         uint8_t *file = NULL;
         uint8_t *other = NULL;
         size_t other_size = 0;
-        webptrial_write(&picture, &(webptrial_options){.threads = 1}, &file, &size);
-        webptrial_write(&picture, &(webptrial_options){.threads = 2U + any(7)}, &other, &other_size);
+        tabella_write(&picture, &(tabella_options){.threads = 1}, &file, &size);
+        tabella_write(&picture, &(tabella_options){.threads = 2U + any(7)}, &other, &other_size);
         if (size != other_size || memcmp(file, other, size) != 0) {
             printf("picture %u: %ux%ux%u: depends on threads\n", s, w, h, n);
             return 1;
         }
-        webptrial_free(other);
+        tabella_free(other);
         sum = sum_up(sum, file, size);
         int rw = 0;
         int rh = 0;

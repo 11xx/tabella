@@ -10,15 +10,15 @@ static int by_frequency(const void *a, const void *b) {
 }
 
 /* Merges the two lightest nodes until one is left, then moves leaves below max_bits until the lengths make a code. */
-void wt_prefix_assign_lengths(const uint32_t *freq, uint32_t symbols, uint32_t max_bits, wt_prefix_code *codes,
-                              wt_prefix_scratch scratch) {
+void tab_prefix_assign_lengths(const uint32_t *freq, uint32_t symbols, uint32_t max_bits, tab_prefix_code *codes,
+                               tab_prefix_scratch scratch) {
     uint64_t *leaves = scratch.leaves; /* frequency above, symbol below */
     uint64_t *weight = scratch.weight;
     uint16_t *parent = scratch.parent;
     uint16_t *depth = scratch.depth;
     uint32_t used = 0;
     for (uint32_t s = 0; s < symbols; ++s) {
-        codes[s] = (wt_prefix_code){0};
+        codes[s] = (tab_prefix_code){0};
         if (freq[s] != 0U) {
             leaves[used++] = ((uint64_t)freq[s] << 16U) | s;
         }
@@ -44,7 +44,7 @@ void wt_prefix_assign_lengths(const uint32_t *freq, uint32_t symbols, uint32_t m
         }
     }
 
-    uint32_t count[WT_PREFIX_MAX_BITS + 1] = {0};
+    uint32_t count[TAB_PREFIX_MAX_BITS + 1] = {0};
     depth[2U * used - 2U] = 0;
     for (uint32_t n = 2U * used - 2U; n-- > 0U;) {
         depth[n] = (uint16_t)(depth[parent[n]] + 1U);
@@ -73,14 +73,14 @@ void wt_prefix_assign_lengths(const uint32_t *freq, uint32_t symbols, uint32_t m
     }
 }
 
-void wt_prefix_assign_bits(wt_prefix_code *codes, uint32_t symbols) {
-    uint32_t count[WT_PREFIX_MAX_BITS + 1] = {0};
+void tab_prefix_assign_bits(tab_prefix_code *codes, uint32_t symbols) {
+    uint32_t count[TAB_PREFIX_MAX_BITS + 1] = {0};
     for (uint32_t s = 0; s < symbols; ++s) {
         count[codes[s].len] += 1U;
     }
     count[0] = 0;
-    uint32_t next[WT_PREFIX_MAX_BITS + 1] = {0};
-    for (uint32_t bits = 1; bits <= WT_PREFIX_MAX_BITS; ++bits) {
+    uint32_t next[TAB_PREFIX_MAX_BITS + 1] = {0};
+    for (uint32_t bits = 1; bits <= TAB_PREFIX_MAX_BITS; ++bits) {
         next[bits] = (next[bits - 1U] + count[bits - 1U]) << 1U;
     }
     for (uint32_t s = 0; s < symbols; ++s) {

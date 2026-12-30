@@ -1,4 +1,4 @@
-/* race rounds pictures: the trial, libwebp and titellus take turns, each call in a new process, all on one thread. */
+/* race rounds pictures: this library, libwebp and titellus take turns, each call in a new process, all on one thread. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,7 +9,7 @@
 #include <webp/decode.h>
 #include <webp/encode.h>
 
-#include "webptrial.h"
+#include "tabella.h"
 
 typedef struct result {
     double write, read;
@@ -34,16 +34,16 @@ static result call(int who, const uint8_t *p, uint32_t w, uint32_t h, uint32_t n
     titellus_options one = {.threads = 1};
     titellus_info info;
     double t = now();
-    const webptrial_options threads = {.threads = who == 0 ? 1U : 8U};
+    const tabella_options threads = {.threads = who == 0 ? 1U : 8U};
     const int is_mine = who == 0 || who == 4;
     const int is_titellus = who == 1 || who == 5;
-    webptrial_layout own = n == 4U ? WEBPTRIAL_RGBA : WEBPTRIAL_RGB;
+    tabella_layout own = n == 4U ? TABELLA_RGBA : TABELLA_RGB;
     if (who == 5) {
         one.threads = 8;
     }
     if (is_mine) {
-        webptrial_picture picture = {.pixels = p, .stride = (size_t)w * n, .width = w, .height = h, .layout = own};
-        if (webptrial_write(&picture, &threads, &file, &r.size) != WEBPTRIAL_OK) {
+        tabella_picture picture = {.pixels = p, .stride = (size_t)w * n, .width = w, .height = h, .layout = own};
+        if (tabella_write(&picture, &threads, &file, &r.size) != TABELLA_OK) {
             return r;
         }
     } else if (is_titellus) {
@@ -75,7 +75,7 @@ static result call(int who, const uint8_t *p, uint32_t w, uint32_t h, uint32_t n
     r.write = now() - t;
     t = now();
     if (is_mine) {
-        if (webptrial_read_new(file, r.size, &threads, own, &back, NULL) != WEBPTRIAL_OK) {
+        if (tabella_read_new(file, r.size, &threads, own, &back, NULL) != TABELLA_OK) {
             return r;
         }
     } else if (is_titellus) {
@@ -97,7 +97,7 @@ static int by_size(const void *a, const void *b) {
 }
 
 int main(int argc, char **argv) {
-    static const char *const names[] = {"preview", "titellus", "webp-0", "webp-6", "preview@8", "titellus@8"};
+    static const char *const names[] = {"tabella", "titellus", "webp-0", "webp-6", "tabella@8", "titellus@8"};
     int rounds = atoi(argv[1]);
     for (int a = 2; a < argc; ++a) {
         FILE *f = fopen(argv[a], "rb");

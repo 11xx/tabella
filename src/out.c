@@ -6,7 +6,7 @@ enum {
     SPARE = 16, /* bytes behind the last bit that writing may touch */
 };
 
-bool wt_out_reserve(wt_out *o, size_t bytes) {
+bool tab_out_reserve(tab_out *o, size_t bytes) {
     if (o->has_failed) {
         return false;
     }
@@ -26,15 +26,15 @@ bool wt_out_reserve(wt_out *o, size_t bytes) {
     return true;
 }
 
-void wt_out_append(wt_out *o, const uint8_t *from, uint64_t count) {
-    if (!wt_out_reserve(o, (size_t)(count / 8U) + 1U)) {
+void tab_out_append(tab_out *o, const uint8_t *from, uint64_t count) {
+    if (!tab_out_reserve(o, (size_t)(count / 8U) + 1U)) {
         return;
     }
     uint64_t word;
     for (; count >= 56U; count -= 56U, from += 7) {
         memcpy(&word, from, 8);
-        wt_bits_put(&o->bits, word & ((UINT64_C(1) << 56U) - 1U), 56);
+        tab_bits_put(&o->bits, word & ((UINT64_C(1) << 56U) - 1U), 56);
     }
     memcpy(&word, from, 8);
-    wt_bits_put(&o->bits, word & ((UINT64_C(1) << count) - 1U), (uint32_t)count);
+    tab_bits_put(&o->bits, word & ((UINT64_C(1) << count) - 1U), (uint32_t)count);
 }

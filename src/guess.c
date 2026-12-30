@@ -6,7 +6,7 @@
 
 #include "cpu.h"
 
-#if WT_X86
+#if TAB_X86
 #include <immintrin.h>
 #endif
 
@@ -30,7 +30,7 @@ typedef struct tally {
 typedef struct guessing {
     const uint32_t *pixels;
     uint32_t width, height, across;
-    wt_marks marks;
+    tab_marks marks;
     uint8_t *modes; /* that are chosen */
     const uint8_t *chosen;
     uint32_t strip_rows;
@@ -124,23 +124,23 @@ static uint32_t steps_plainly(uint32_t mode, const uint32_t *p, uint32_t width, 
     return sum;
 }
 
-#if WT_X86
+#if TAB_X86
 
-static inline WT_AVX2 __m256i load(const uint32_t *p) {
+static inline TAB_AVX2 __m256i load(const uint32_t *p) {
     return _mm256_loadu_si256((const __m256i *)(const void *)p);
 }
 
-static inline WT_AVX2 __m256i mean_of(__m256i a, __m256i b) {
+static inline TAB_AVX2 __m256i mean_of(__m256i a, __m256i b) {
     const __m256i odd = _mm256_and_si256(_mm256_xor_si256(a, b), _mm256_set1_epi8(1));
     return _mm256_sub_epi8(_mm256_avg_epu8(a, b), odd);
 }
 
-static inline WT_AVX2 __m256i sum_apart(__m256i a, __m256i b) {
+static inline TAB_AVX2 __m256i sum_apart(__m256i a, __m256i b) {
     const __m256i d = _mm256_or_si256(_mm256_subs_epu8(a, b), _mm256_subs_epu8(b, a));
     return _mm256_madd_epi16(_mm256_maddubs_epi16(d, _mm256_set1_epi8(1)), _mm256_set1_epi16(1));
 }
 
-static inline WT_AVX2 __m256i full_guess(__m256i l, __m256i t, __m256i c) {
+static inline TAB_AVX2 __m256i full_guess(__m256i l, __m256i t, __m256i c) {
     const __m256i zero = _mm256_setzero_si256();
     const __m256i low = _mm256_add_epi16(_mm256_unpacklo_epi8(l, zero), _mm256_unpacklo_epi8(t, zero));
     const __m256i high = _mm256_add_epi16(_mm256_unpackhi_epi8(l, zero), _mm256_unpackhi_epi8(t, zero));
@@ -149,19 +149,19 @@ static inline WT_AVX2 __m256i full_guess(__m256i l, __m256i t, __m256i c) {
 }
 
 /* a + (a - b) / 2, where the division goes towards zero. */
-static inline WT_AVX2 __m256i half_step(__m256i a, __m256i b) {
+static inline TAB_AVX2 __m256i half_step(__m256i a, __m256i b) {
     const __m256i d = _mm256_sub_epi16(a, b);
     return _mm256_add_epi16(a, _mm256_srai_epi16(_mm256_add_epi16(d, _mm256_srli_epi16(d, 15)), 1));
 }
 
-static inline WT_AVX2 __m256i half_guess(__m256i l, __m256i t, __m256i c) {
+static inline TAB_AVX2 __m256i half_guess(__m256i l, __m256i t, __m256i c) {
     const __m256i zero = _mm256_setzero_si256();
     const __m256i a = mean_of(l, t);
     return _mm256_packus_epi16(half_step(_mm256_unpacklo_epi8(a, zero), _mm256_unpacklo_epi8(c, zero)),
                                half_step(_mm256_unpackhi_epi8(a, zero), _mm256_unpackhi_epi8(c, zero)));
 }
 
-static inline WT_AVX2 __m256i guess_quickly(uint32_t mode, const uint32_t *p, uint32_t width) {
+static inline TAB_AVX2 __m256i guess_quickly(uint32_t mode, const uint32_t *p, uint32_t width) {
     const __m256i l = load(p - 1);
     const __m256i t = load(p - width);
     const __m256i c = load(p - width - 1);
@@ -199,7 +199,7 @@ static inline WT_AVX2 __m256i guess_quickly(uint32_t mode, const uint32_t *p, ui
 }
 
 /* count is a multiple of 8. */
-static inline WT_AVX2 uint32_t steps_quickly(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t count) {
+static inline TAB_AVX2 uint32_t steps_quickly(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t count) {
     const __m256i low = _mm256_set1_epi8(15);
     /* The size of numbers up to 15, and that of 16 times as much where that is not 0. */
     const __m256i small = _mm256_broadcastsi128_si256(_mm_setr_epi8(0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4));
@@ -229,13 +229,13 @@ static inline WT_AVX2 uint32_t steps_quickly(uint32_t mode, const uint32_t *p, u
         }                                                                                                              \
         break;
 
-static WT_AVX2 uint32_t steps_of_way(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t count) {
+static TAB_AVX2 uint32_t steps_of_way(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t count) {
     switch (mode) { EACH(STEPS_CASE) }
     return 0;
 }
 
 /* Returns how many pixels it did. */
-static WT_AVX2 uint32_t row_quickly(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t count, uint32_t *out) {
+static TAB_AVX2 uint32_t row_quickly(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t count, uint32_t *out) {
     uint32_t x = 0;
     switch (mode) { EACH(ROW_CASE) }
     return x;
@@ -244,8 +244,8 @@ static WT_AVX2 uint32_t row_quickly(uint32_t mode, const uint32_t *p, uint32_t w
 #endif
 
 static uint32_t steps_of(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t count) {
-#if WT_X86
-    if (wt_cpu_has_avx2()) {
+#if TAB_X86
+    if (tab_cpu_has_avx2()) {
         return steps_of_way(mode, p, width, count);
     }
 #endif
@@ -270,7 +270,7 @@ static void tally_task(void *context, uint32_t worker, uint32_t index) {
     const uint32_t bottom = (g->height - top < g->strip_rows) ? g->height : top + g->strip_rows;
     const uint32_t size = g->width * g->height;
     for (uint32_t y = top; y < bottom; ++y) {
-        tally *tiles = g->tallies + (size_t)(y >> WT_GUESS_BITS) * g->across;
+        tally *tiles = g->tallies + (size_t)(y >> TAB_GUESS_BITS) * g->across;
         const uint32_t row = y * g->width;
         const uint32_t end = (size - row < g->width + KEYED) ? size - KEYED : row + g->width;
         for (uint32_t w = row / 64U; w * 64U < end; ++w) {
@@ -287,15 +287,15 @@ static void tally_task(void *context, uint32_t worker, uint32_t index) {
                 if ((key & 1U) != 0U) {
                     continue;
                 }
-                tally *t = &tiles[(i - row) >> WT_GUESS_BITS];
+                tally *t = &tiles[(i - row) >> TAB_GUESS_BITS];
                 t->edges += 1U;
                 uint32_t *slot = &last[key >> (32 - SLOT_BITS)];
                 const uint32_t before = *slot;
                 *slot = i;
                 if (before != 0U && memcmp(g->pixels + before, g->pixels + i, KEYED * sizeof *g->pixels) == 0) {
                     t->repeats += 1U;
-                    tally *other = &g->tallies[(size_t)(before / g->width >> WT_GUESS_BITS) * g->across +
-                                               (before % g->width >> WT_GUESS_BITS)];
+                    tally *other = &g->tallies[(size_t)(before / g->width >> TAB_GUESS_BITS) * g->across +
+                                               (before % g->width >> TAB_GUESS_BITS)];
                     other->repeats += other->repeats < other->edges;
                 }
             }
@@ -315,14 +315,14 @@ static inline uint32_t marks_at(const guessing *g, uint32_t i, uint32_t count) {
 }
 
 static uint8_t choose(const guessing *g, uint32_t tile_x, uint32_t tile_y) {
-    const uint32_t x = (tile_x != 0U) ? tile_x << WT_GUESS_BITS : 8U;
-    const uint32_t right = (tile_x + 1U) << WT_GUESS_BITS;
+    const uint32_t x = (tile_x != 0U) ? tile_x << TAB_GUESS_BITS : 8U;
+    const uint32_t right = (tile_x + 1U) << TAB_GUESS_BITS;
     const uint32_t count = ((right < g->width) ? right - x : (g->width > x + 1U) ? g->width - 1U - x : 0U) & ~7U;
-    const uint32_t top = tile_y << WT_GUESS_BITS;
+    const uint32_t top = tile_y << TAB_GUESS_BITS;
     const uint32_t first = (top != 0U) ? top : 1U;
-    const uint32_t bottom = (g->height - top < WT_GUESS_SIDE) ? g->height : top + WT_GUESS_SIDE;
+    const uint32_t bottom = (g->height - top < TAB_GUESS_SIDE) ? g->height : top + TAB_GUESS_SIDE;
     if (count == 0U || first >= bottom) {
-        return WT_NO_GUESS;
+        return TAB_NO_GUESS;
     }
     uint32_t edges = 0;
     for (uint32_t y = first; y < bottom; y += 2U) {
@@ -330,12 +330,12 @@ static uint8_t choose(const guessing *g, uint32_t tile_x, uint32_t tile_y) {
     }
     const tally t = g->tallies[(size_t)tile_y * g->across + tile_x];
     if (edges == 0U || t.edges == 0U) {
-        return WT_NO_GUESS;
+        return TAB_NO_GUESS;
     }
     const uint32_t fresh = (uint32_t)((uint64_t)edges * (t.edges - t.repeats) / t.edges);
     const uint32_t limit = (fresh * NEW_EDGE + (edges - fresh) * OLD_EDGE) / 10U;
     uint32_t least = limit + 1U;
-    uint8_t best = WT_NO_GUESS;
+    uint8_t best = TAB_NO_GUESS;
     for (size_t w = 0; w < sizeof tried; ++w) {
         uint32_t steps = 0;
         for (uint32_t y = first; y < bottom && steps < least; y += 2U) {
@@ -356,22 +356,22 @@ static void choose_task(void *context, uint32_t worker, uint32_t index) {
     for (uint32_t t = 0; t < g->across; ++t) {
         const uint8_t mode = choose(g, t, index);
         g->modes[(size_t)index * g->across + t] = mode;
-        guessed += mode != WT_NO_GUESS;
+        guessed += mode != TAB_NO_GUESS;
     }
     atomic_fetch_add_explicit(&g->guessed, guessed, memory_order_relaxed);
 }
 
 static uint32_t tiles_of(uint32_t side) {
-    return (side + WT_GUESS_SIDE - 1U) >> WT_GUESS_BITS;
+    return (side + TAB_GUESS_SIDE - 1U) >> TAB_GUESS_BITS;
 }
 
-bool wt_choose_guesses(wt_pool *pool, const uint32_t *pixels, uint32_t width, uint32_t height, wt_marks marks,
-                       uint8_t *modes, uint32_t *guessed) {
+bool tab_choose_guesses(tab_pool *pool, const uint32_t *pixels, uint32_t width, uint32_t height, tab_marks marks,
+                        uint8_t *modes, uint32_t *guessed) {
     const uint32_t across = tiles_of(width);
     const uint32_t down = tiles_of(height);
     *guessed = 0;
     if ((uint64_t)width * height <= KEYED) {
-        memset(modes, WT_NO_GUESS, (size_t)across * down);
+        memset(modes, TAB_NO_GUESS, (size_t)across * down);
         return true;
     }
     guessing g = {
@@ -381,14 +381,14 @@ bool wt_choose_guesses(wt_pool *pool, const uint32_t *pixels, uint32_t width, ui
         .across = across,
         .marks = marks,
         .modes = modes,
-        .strip_rows = (STRIP / width / WT_GUESS_SIDE + 1U) * WT_GUESS_SIDE,
-        .slots = malloc(((size_t)wt_pool_threads(pool) * sizeof *g.slots) << SLOT_BITS),
+        .strip_rows = (STRIP / width / TAB_GUESS_SIDE + 1U) * TAB_GUESS_SIDE,
+        .slots = malloc(((size_t)tab_pool_threads(pool) * sizeof *g.slots) << SLOT_BITS),
         .tallies = calloc((size_t)across * down, sizeof *g.tallies),
     };
     const bool is_fine = g.slots != NULL && g.tallies != NULL;
     if (is_fine) {
-        wt_pool_run(pool, (height + g.strip_rows - 1U) / g.strip_rows, tally_task, &g);
-        wt_pool_run(pool, down, choose_task, &g);
+        tab_pool_run(pool, (height + g.strip_rows - 1U) / g.strip_rows, tally_task, &g);
+        tab_pool_run(pool, down, choose_task, &g);
         *guessed = atomic_load(&g.guessed);
     }
     free(g.slots);
@@ -398,8 +398,8 @@ bool wt_choose_guesses(wt_pool *pool, const uint32_t *pixels, uint32_t width, ui
 
 static void guess_pixels(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t count, uint32_t *out) {
     uint32_t x = 0;
-#if WT_X86
-    if (wt_cpu_has_avx2()) {
+#if TAB_X86
+    if (tab_cpu_has_avx2()) {
         x = row_quickly(mode, p, width, count, out);
     }
 #endif
@@ -412,8 +412,8 @@ static void guess_task(void *context, uint32_t worker, uint32_t index) {
     const guessing *g = context;
     (void)worker;
     const uint8_t *modes = g->chosen + (size_t)index * g->across;
-    const uint32_t top = index << WT_GUESS_BITS;
-    const uint32_t bottom = (g->height - top < WT_GUESS_SIDE) ? g->height : top + WT_GUESS_SIDE;
+    const uint32_t top = index << TAB_GUESS_BITS;
+    const uint32_t bottom = (g->height - top < TAB_GUESS_SIDE) ? g->height : top + TAB_GUESS_SIDE;
     for (uint32_t y = top; y < bottom; ++y) {
         const uint32_t *row = g->pixels + (size_t)y * g->width;
         uint32_t *out = g->out + (size_t)y * g->width;
@@ -430,8 +430,8 @@ static void guess_task(void *context, uint32_t worker, uint32_t index) {
             while (end < g->across && modes[end] == modes[t]) {
                 end += 1U;
             }
-            const uint32_t from = (t != 0U) ? t << WT_GUESS_BITS : 1U;
-            const uint32_t to = (end < g->across) ? end << WT_GUESS_BITS : g->width;
+            const uint32_t from = (t != 0U) ? t << TAB_GUESS_BITS : 1U;
+            const uint32_t to = (end < g->across) ? end << TAB_GUESS_BITS : g->width;
             if (to > from) {
                 guess_pixels(modes[t], row + from, g->width, to - from, out + from);
             }
@@ -440,8 +440,8 @@ static void guess_task(void *context, uint32_t worker, uint32_t index) {
     }
 }
 
-void wt_guess(wt_pool *pool, const uint32_t *pixels, uint32_t width, uint32_t height, const uint8_t *modes,
-              uint32_t *out) {
+void tab_guess(tab_pool *pool, const uint32_t *pixels, uint32_t width, uint32_t height, const uint8_t *modes,
+               uint32_t *out) {
     guessing g = {
         .pixels = pixels,
         .width = width,
@@ -450,5 +450,5 @@ void wt_guess(wt_pool *pool, const uint32_t *pixels, uint32_t width, uint32_t he
         .chosen = modes,
         .out = out,
     };
-    wt_pool_run(pool, tiles_of(height), guess_task, &g);
+    tab_pool_run(pool, tiles_of(height), guess_task, &g);
 }

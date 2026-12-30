@@ -1,18 +1,18 @@
-#ifndef WT_BITS_H
-#define WT_BITS_H
+#ifndef TAB_BITS_H
+#define TAB_BITS_H
 
 #include <stdint.h>
 #include <string.h>
 
 /* Bits are written lowest first. The caller has made room for all that it writes. */
-typedef struct wt_bits {
+typedef struct tab_bits {
     uint64_t held;
     uint32_t count;
     uint8_t *next;
-} wt_bits;
+} tab_bits;
 
 /* Up to 56 bits at once. */
-static inline void wt_bits_put(wt_bits *b, uint64_t value, uint32_t count) {
+static inline void tab_bits_put(tab_bits *b, uint64_t value, uint32_t count) {
     b->held |= value << b->count;
     b->count += count;
     memcpy(b->next, &b->held, 8);

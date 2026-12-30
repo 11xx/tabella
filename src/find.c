@@ -5,14 +5,14 @@
 #include "cpu.h"
 #include "near.h"
 
-#if WT_X86
+#if TAB_X86
 #include <immintrin.h>
 #endif
 
 enum {
     WAYS = 4,
     MOST_LENGTH = 4096,
-    MOST_DISTANCE = (1 << 20) - WT_NEAR_CODES,
+    MOST_DISTANCE = (1 << 20) - TAB_NEAR_CODES,
     KEYED = 4, /* pixels that a key may look at */
     LAZY = 64, /* a shorter copy has to be better than the one that begins a pixel later */
     DENSE = 48, /* edges in a word of marks, from which on only some are remembered in a noisy picture */
@@ -43,15 +43,15 @@ static inline uint32_t code_in_row(uint32_t distance, uint32_t width, uint32_t y
             return near_codes[y][x + 7];
         }
     }
-    return distance + WT_NEAR_CODES;
+    return distance + TAB_NEAR_CODES;
 }
 
-uint32_t wt_distance_code(uint32_t distance, uint32_t width) {
+uint32_t tab_distance_code(uint32_t distance, uint32_t width) {
     return code_in_row(distance, width, (distance + 7U) / width);
 }
 
 typedef struct finder {
-    const wt_search *s;
+    const tab_search *s;
     const uint32_t *p;
     const uint64_t *left;
     const uint64_t *above;
@@ -79,7 +79,7 @@ static inline uint32_t slot_of(const uint32_t *p, uint32_t pixels) {
 }
 
 static inline void put(uint32_t *recent, uint32_t i) {
-#if WT_X86
+#if TAB_X86
     __m128i *r = (__m128i *)(void *)recent;
     _mm_storeu_si128(r, _mm_or_si128(_mm_slli_si128(_mm_loadu_si128(r), 4), _mm_cvtsi32_si128((int)i)));
 #else
@@ -89,7 +89,7 @@ static inline void put(uint32_t *recent, uint32_t i) {
 }
 
 /* Remembers the edges up to end. Which ones only depends on the pixels, so that any thread can do it. */
-static inline void remember(const finder *f, wt_memory *m, uint32_t end) {
+static inline void remember(const finder *f, tab_memory *m, uint32_t end) {
     end = (end < f->keyed) ? end : f->keyed;
     uint32_t i = m->end;
     while (i < end) {
@@ -111,8 +111,8 @@ static inline void remember(const finder *f, wt_memory *m, uint32_t end) {
     m->end = (end > m->end) ? end : m->end;
 }
 
-#if WT_X86
-static inline WT_AVX2 uint32_t same_quickly(const uint32_t *a, const uint32_t *b, uint32_t most) {
+#if TAB_X86
+static inline TAB_AVX2 uint32_t same_quickly(const uint32_t *a, const uint32_t *b, uint32_t most) {
     uint32_t n = 0;
     for (; n + 8U <= most; n += 8U) {
         const __m256i equal = _mm256_cmpeq_epi32(_mm256_loadu_si256((const __m256i *)(const void *)(a + n)),
@@ -161,14 +161,14 @@ static inline bool is_edge(const finder *f, uint32_t i) {
 }
 
 /* The best copy that has i in it. It may start before, but not before done. */
-static inline __attribute__((always_inline)) found best_at(const finder *f, wt_memory *m, uint32_t i, uint32_t done,
+static inline __attribute__((always_inline)) found best_at(const finder *f, tab_memory *m, uint32_t i, uint32_t done,
                                                            bool is_quick) {
     found best = {0};
-    uint32_t run = wt_run_from(f->left, i);
+    uint32_t run = tab_run_from(f->left, i);
     if (run != 0U) {
         consider(f, &best, i, run, 1);
     }
-    run = wt_run_from(f->above, i);
+    run = tab_run_from(f->above, i);
     if (run != 0U) {
         consider(f, &best, i, run, f->s->width);
     }
@@ -187,7 +187,7 @@ static inline __attribute__((always_inline)) found best_at(const finder *f, wt_m
             continue;
         }
         uint32_t length;
-#if WT_X86
+#if TAB_X86
         length = is_quick ? same_quickly(p + c, p + i, f->to - i) : same_plainly(p + c, p + i, f->to - i);
 #else
         (void)is_quick;
@@ -203,9 +203,9 @@ static inline __attribute__((always_inline)) found best_at(const finder *f, wt_m
 }
 
 /* Lets a copy take the place of whole ones before it that it could have made as well. */
-static void swallow(const finder *f, wt_steps *steps, uint32_t *done, found *best) {
+static void swallow(const finder *f, tab_steps *steps, uint32_t *done, found *best) {
     while (steps->count != 0U && best->start == *done) {
-        const wt_step last = steps->at[steps->count - 1U];
+        const tab_step last = steps->at[steps->count - 1U];
         const uint32_t begin = *done - last.length;
         uint32_t start = best->start;
         while (start > begin && start > best->distance && f->p[start - 1U] == f->p[start - 1U - best->distance]) {
@@ -224,7 +224,8 @@ static void swallow(const finder *f, wt_steps *steps, uint32_t *done, found *bes
     }
 }
 
-static inline __attribute__((always_inline)) void find(const finder *f, wt_memory *m, wt_steps *steps, bool is_quick) {
+static inline __attribute__((always_inline)) void find(const finder *f, tab_memory *m, tab_steps *steps,
+                                                       bool is_quick) {
     const uint32_t patience = f->s->is_noisy ? NOISY_PATIENCE : PATIENCE;
     const uint32_t most_stride = f->s->is_noisy ? NOISY_STRIDE : STRIDE;
     uint32_t missed = 0;
@@ -250,22 +251,22 @@ static inline __attribute__((always_inline)) void find(const finder *f, wt_memor
             i += 1U;
         }
         swallow(f, steps, &done, &best);
-        steps->at[steps->count++] = (wt_step){best.start - done, best.length, best.distance};
+        steps->at[steps->count++] = (tab_step){best.start - done, best.length, best.distance};
         done = best.start + best.length;
         i = done;
     }
     if (done < f->to) {
-        steps->at[steps->count++] = (wt_step){.literals = f->to - done};
+        steps->at[steps->count++] = (tab_step){.literals = f->to - done};
     }
 }
 
-#if WT_X86
-static WT_AVX2 void find_quickly(const finder *f, wt_memory *m, wt_steps *steps) {
+#if TAB_X86
+static TAB_AVX2 void find_quickly(const finder *f, tab_memory *m, tab_steps *steps) {
     find(f, m, steps, true);
 }
 #endif
 
-void wt_find(const wt_search *s, wt_memory *m, uint32_t from, uint32_t to, wt_steps *out) {
+void tab_find(const tab_search *s, tab_memory *m, uint32_t from, uint32_t to, tab_steps *out) {
     const uint32_t oldest = (from > MOST_DISTANCE) ? from - MOST_DISTANCE : 1U;
     const finder f = {
         .s = s,
@@ -279,13 +280,13 @@ void wt_find(const wt_search *s, wt_memory *m, uint32_t from, uint32_t to, wt_st
         .rows = 1.0F / (float)s->width,
     };
     if (m->end < oldest || m->end > from) {
-        memset(m->recent, 0, sizeof *m->recent * WT_RECENT);
+        memset(m->recent, 0, sizeof *m->recent * TAB_RECENT);
         m->end = oldest;
     }
     remember(&f, m, from);
     out->count = 0;
-#if WT_X86
-    if (wt_cpu_has_avx2()) {
+#if TAB_X86
+    if (tab_cpu_has_avx2()) {
         find_quickly(&f, m, out);
         return;
     }

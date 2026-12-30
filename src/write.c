@@ -1,4 +1,4 @@
-#include "webptrial.h"
+#include "tabella.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -9,7 +9,7 @@
 #include "guess.h"
 #include "stream_out.h"
 
-#if WT_X86
+#if TAB_X86
 #include <immintrin.h>
 #endif
 
@@ -82,7 +82,7 @@ static uint32_t index_of(const void *context, uint32_t pixel) {
     return 0xFF000000U | (l->place[palette_find(l, pixel)] - 1U) << 8U;
 }
 
-static bool write_palette(wt_out *o, palette *l) {
+static bool write_palette(tab_out *o, palette *l) {
     qsort(l->colours, l->count, sizeof *l->colours, by_value);
     uint32_t deltas[COLOURS + 4] = {0};
     for (uint32_t i = 0; i < l->count; ++i) {
@@ -90,24 +90,24 @@ static bool write_palette(wt_out *o, palette *l) {
         deltas[i] = minus(l->colours[i], (i != 0U) ? l->colours[i - 1U] : 0U);
     }
     const uint32_t entries = (l->count < LEAST_COLOURS) ? LEAST_COLOURS : l->count;
-    if (!wt_out_reserve(o, 8)) {
+    if (!tab_out_reserve(o, 8)) {
         return false;
     }
-    wt_bits_put(&o->bits, 1U | 3U << 1U | (entries - 1U) << 3U, 11);
-    return wt_write_small(o, deltas, entries, 1);
+    tab_bits_put(&o->bits, 1U | 3U << 1U | (entries - 1U) << 3U, 11);
+    return tab_write_small(o, deltas, entries, 1);
 }
 
 typedef struct taking {
-    const webptrial_picture *from;
+    const tabella_picture *from;
     uint32_t *to;
     bool has_alpha; /* the layout has */
-    uint32_t alphas[(WEBPTRIAL_MOST_SIDE + BAND - 1) / BAND]; /* of each band, all of them with and */
+    uint32_t alphas[(TABELLA_MOST_SIDE + BAND - 1) / BAND]; /* of each band, all of them with and */
 } taking;
 
 /* Both give the alphas of a row, joined with and, in the upper 8 bits. */
-#if WT_X86
-static WT_AVX2 uint32_t take_quickly(uint32_t *to, const uint8_t *from, uint32_t width, uint32_t bytes,
-                                     bool is_blue_first, bool has_alpha, uint32_t *taken) {
+#if TAB_X86
+static TAB_AVX2 uint32_t take_quickly(uint32_t *to, const uint8_t *from, uint32_t width, uint32_t bytes,
+                                      bool is_blue_first, bool has_alpha, uint32_t *taken) {
     const __m256i opaque = _mm256_set1_epi32(has_alpha ? 0 : (int)0xFF000000U);
     __m256i all = _mm256_set1_epi32(-1);
     uint32_t x = 0;
@@ -140,14 +140,14 @@ static WT_AVX2 uint32_t take_quickly(uint32_t *to, const uint8_t *from, uint32_t
 }
 #endif
 
-static uint32_t take_row(uint32_t *to, const uint8_t *from, uint32_t width, webptrial_layout layout) {
-    const uint32_t bytes = (layout == WEBPTRIAL_RGB || layout == WEBPTRIAL_BGR) ? 3U : 4U;
-    const bool is_blue_first = layout >= WEBPTRIAL_BGRA;
-    const bool has_alpha = layout == WEBPTRIAL_RGBA || layout == WEBPTRIAL_BGRA;
+static uint32_t take_row(uint32_t *to, const uint8_t *from, uint32_t width, tabella_layout layout) {
+    const uint32_t bytes = (layout == TABELLA_RGB || layout == TABELLA_BGR) ? 3U : 4U;
+    const bool is_blue_first = layout >= TABELLA_BGRA;
+    const bool has_alpha = layout == TABELLA_RGBA || layout == TABELLA_BGRA;
     uint32_t all = UINT32_MAX;
     uint32_t x = 0;
-#if WT_X86
-    if (wt_cpu_has_avx2()) {
+#if TAB_X86
+    if (tab_cpu_has_avx2()) {
         all = take_quickly(to, from, width, bytes, is_blue_first, has_alpha, &x);
     }
 #endif
@@ -168,7 +168,7 @@ static uint32_t band_end(uint32_t index, uint32_t height) {
 static void take_task(void *context, uint32_t worker, uint32_t index) {
     taking *t = context;
     (void)worker;
-    const webptrial_picture *from = t->from;
+    const tabella_picture *from = t->from;
     t->alphas[index] = UINT32_MAX;
     for (uint32_t y = index * BAND; y < band_end(index, from->height); ++y) {
         t->alphas[index] &=
@@ -195,14 +195,14 @@ static void green_task(void *context, uint32_t worker, uint32_t index) {
 
 /* All that writing a picture needs, freed in one place. */
 typedef struct job {
-    wt_pool *pool;
+    tab_pool *pool;
     uint32_t width, height, size;
     uint32_t *memory; /* where the pixels are, with SPARE around them */
     uint32_t *pixels;
     uint64_t *mark_memory;
-    wt_marks marks;
+    tab_marks marks;
     palette *palette;
-    wt_out out;
+    tab_out out;
 } job;
 
 /* Room for pixels with SPARE around them, which are 0. Null without memory. */
@@ -217,29 +217,29 @@ static uint32_t *pixels_new(uint32_t size) {
 
 /* Says how tiles are guessed, and takes what that leaves for the pixels. */
 static bool guess_tiles(job *j, uint32_t *share) {
-    const uint32_t across = (j->width + WT_GUESS_SIDE - 1U) >> WT_GUESS_BITS;
-    const uint32_t down = (j->height + WT_GUESS_SIDE - 1U) >> WT_GUESS_BITS;
+    const uint32_t across = (j->width + TAB_GUESS_SIDE - 1U) >> TAB_GUESS_BITS;
+    const uint32_t down = (j->height + TAB_GUESS_SIDE - 1U) >> TAB_GUESS_BITS;
     const uint32_t tiles = across * down;
     uint8_t *modes = malloc(tiles);
     uint32_t *map = calloc((size_t)tiles + 4U, sizeof *map);
     uint32_t guessed = 0;
     bool is_fine = modes != NULL && map != NULL &&
-                   wt_choose_guesses(j->pool, j->pixels, j->width, j->height, j->marks, modes, &guessed);
+                   tab_choose_guesses(j->pool, j->pixels, j->width, j->height, j->marks, modes, &guessed);
     *share = guessed * 100U / tiles;
     if (is_fine && *share >= LEAST_GUESSED) {
         for (uint32_t t = 0; t < tiles; ++t) {
             map[t] = 0xFF000000U | (uint32_t)modes[t] << 8U;
         }
         uint32_t *left = pixels_new(j->size);
-        is_fine = left != NULL && wt_out_reserve(&j->out, 8);
+        is_fine = left != NULL && tab_out_reserve(&j->out, 8);
         if (is_fine) {
-            wt_bits_put(&j->out.bits, 1U | (WT_GUESS_BITS - 2U) << 3U, 6);
-            is_fine = wt_write_small(&j->out, map, across, down);
-            wt_guess(j->pool, j->pixels, j->width, j->height, modes, left + SPARE);
+            tab_bits_put(&j->out.bits, 1U | (TAB_GUESS_BITS - 2U) << 3U, 6);
+            is_fine = tab_write_small(&j->out, map, across, down);
+            tab_guess(j->pool, j->pixels, j->width, j->height, modes, left + SPARE);
             free(j->memory);
             j->memory = left;
             j->pixels = left + SPARE;
-            wt_mark(j->pool, j->pixels, j->width, j->height, j->marks);
+            tab_mark(j->pool, j->pixels, j->width, j->height, j->marks);
         } else {
             free(left);
         }
@@ -249,8 +249,8 @@ static bool guess_tiles(job *j, uint32_t *share) {
     return is_fine;
 }
 
-static bool write_changes(job *j, wt_image *image) {
-    image->search = (wt_search){
+static bool write_changes(job *j, tab_image *image) {
+    image->search = (tab_search){
         .size = j->size,
         .width = j->width,
         .marks = j->marks,
@@ -264,9 +264,9 @@ static bool write_changes(job *j, wt_image *image) {
         image->replace = index_of;
         image->context = j->palette;
     } else {
-        wt_bits_put(&j->out.bits, 1U | 2U << 1U, 3);
+        tab_bits_put(&j->out.bits, 1U | 2U << 1U, 3);
         greening g = {.pixels = j->pixels, .width = j->width, .height = j->height};
-        wt_pool_run(j->pool, (j->height + BAND - 1U) / BAND, green_task, &g);
+        tab_pool_run(j->pool, (j->height + BAND - 1U) / BAND, green_task, &g);
         uint32_t share = 0;
         is_fine = guess_tiles(j, &share);
         image->search.literal_bits = 8;
@@ -275,43 +275,43 @@ static bool write_changes(job *j, wt_image *image) {
         image->has_cache = share < MOST_GUESSED;
     }
     image->search.pixels = j->pixels;
-    is_fine = is_fine && wt_out_reserve(&j->out, 8);
+    is_fine = is_fine && tab_out_reserve(&j->out, 8);
     if (is_fine) {
-        wt_bits_put(&j->out.bits, 0, 1);
+        tab_bits_put(&j->out.bits, 0, 1);
     }
     return is_fine;
 }
 
-static bool write_file(job *j, const webptrial_picture *picture) {
-    const uint32_t words = wt_marks_words(j->size);
+static bool write_file(job *j, const tabella_picture *picture) {
+    const uint32_t words = tab_marks_words(j->size);
     j->memory = pixels_new(j->size);
     j->mark_memory = malloc((size_t)words * 2U * sizeof *j->mark_memory);
     j->palette = calloc(1, sizeof *j->palette);
     taking *t = malloc(sizeof *t);
     if (j->memory == NULL || j->mark_memory == NULL || j->palette == NULL || t == NULL ||
-        !wt_out_reserve(&j->out, HEAD + 8U)) {
+        !tab_out_reserve(&j->out, HEAD + 8U)) {
         free(t);
         return false;
     }
     j->pixels = j->memory + SPARE;
-    j->marks = (wt_marks){.left = j->mark_memory, .above = j->mark_memory + words};
+    j->marks = (tab_marks){.left = j->mark_memory, .above = j->mark_memory + words};
     const uint32_t bands = (j->height + BAND - 1U) / BAND;
     t->from = picture;
     t->to = j->pixels;
-    wt_pool_run(j->pool, bands, take_task, t);
+    tab_pool_run(j->pool, bands, take_task, t);
     uint32_t all = UINT32_MAX;
     for (uint32_t b = 0; b < bands; ++b) {
         all &= t->alphas[b];
     }
     free(t);
-    wt_mark(j->pool, j->pixels, j->width, j->height, j->marks);
+    tab_mark(j->pool, j->pixels, j->width, j->height, j->marks);
 
     j->out.bits.next += HEAD;
     const uint64_t has_alpha = all >> 24U != 255U;
-    wt_bits_put(&j->out.bits,
-                0x2FU | (uint64_t)(j->width - 1U) << 8U | (uint64_t)(j->height - 1U) << 22U | has_alpha << 36U, 40);
-    wt_image image = {0};
-    return write_changes(j, &image) && wt_write_picture(j->pool, &j->out, &image) && wt_out_reserve(&j->out, 8);
+    tab_bits_put(&j->out.bits,
+                 0x2FU | (uint64_t)(j->width - 1U) << 8U | (uint64_t)(j->height - 1U) << 22U | has_alpha << 36U, 40);
+    tab_image image = {0};
+    return write_changes(j, &image) && tab_write_picture(j->pool, &j->out, &image) && tab_out_reserve(&j->out, 8);
 }
 
 static void put_number(uint8_t *to, uint32_t n) {
@@ -321,8 +321,8 @@ static void put_number(uint8_t *to, uint32_t n) {
 }
 
 /* Fills in the head and returns the size of the file. */
-static size_t finish(wt_out *o) {
-    wt_bits_put(&o->bits, 0, 7);
+static size_t finish(tab_out *o) {
+    tab_bits_put(&o->bits, 0, 7);
     const size_t body = (size_t)(o->bits.next - o->start) - HEAD;
     const size_t padded = body + (body & 1U);
     o->start[HEAD + body] = 0;
@@ -333,7 +333,7 @@ static size_t finish(wt_out *o) {
     return HEAD + padded;
 }
 
-static uint32_t choose_threads(const webptrial_options *options, uint32_t size) {
+static uint32_t choose_threads(const tabella_options *options, uint32_t size) {
     const uint32_t most = size / THREAD_PIXELS + 1U;
     uint32_t threads = (options != NULL) ? options->threads : 0U;
     if (threads == 0U) {
@@ -343,33 +343,33 @@ static uint32_t choose_threads(const webptrial_options *options, uint32_t size) 
     return (threads < most) ? threads : most;
 }
 
-webptrial_status webptrial_write(const webptrial_picture *picture, const webptrial_options *options, uint8_t **file,
-                                 size_t *size) {
+tabella_status tabella_write(const tabella_picture *picture, const tabella_options *options, uint8_t **file,
+                             size_t *size) {
     if (picture == NULL || file == NULL || size == NULL || picture->pixels == NULL || picture->width == 0U ||
-        picture->height == 0U || (unsigned)picture->layout > WEBPTRIAL_BGR) {
-        return WEBPTRIAL_BAD_ARGUMENT;
+        picture->height == 0U || (unsigned)picture->layout > TABELLA_BGR) {
+        return TABELLA_BAD_ARGUMENT;
     }
-    const uint32_t bytes = (picture->layout == WEBPTRIAL_RGB || picture->layout == WEBPTRIAL_BGR) ? 3U : 4U;
-    if (picture->width > WEBPTRIAL_MOST_SIDE || picture->height > WEBPTRIAL_MOST_SIDE) {
-        return WEBPTRIAL_TOO_LARGE;
+    const uint32_t bytes = (picture->layout == TABELLA_RGB || picture->layout == TABELLA_BGR) ? 3U : 4U;
+    if (picture->width > TABELLA_MOST_SIDE || picture->height > TABELLA_MOST_SIDE) {
+        return TABELLA_TOO_LARGE;
     }
     if (picture->stride < (size_t)picture->width * bytes) {
-        return WEBPTRIAL_BAD_ARGUMENT;
+        return TABELLA_BAD_ARGUMENT;
     }
     job j = {.width = picture->width, .height = picture->height, .size = picture->width * picture->height};
-    j.pool = wt_pool_open(choose_threads(options, j.size));
+    j.pool = tab_pool_open(choose_threads(options, j.size));
     const bool is_fine = j.pool != NULL && write_file(&j, picture);
-    wt_pool_close(j.pool);
+    tab_pool_close(j.pool);
     free(j.memory);
     free(j.mark_memory);
     free(j.palette);
     if (!is_fine) {
         free(j.out.start);
-        return WEBPTRIAL_NO_MEMORY;
+        return TABELLA_NO_MEMORY;
     }
     const size_t made = finish(&j.out);
     uint8_t *less = realloc(j.out.start, made);
     *file = (less != NULL) ? less : j.out.start;
     *size = made;
-    return WEBPTRIAL_OK;
+    return TABELLA_OK;
 }

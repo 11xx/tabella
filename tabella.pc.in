@@ -3,9 +3,9 @@ exec_prefix=${prefix}
 libdir=@LIBDIR@
 includedir=@INCLUDEDIR@
 
-Name: webptrial
+Name: tabella
 Description: Writes and reads lossless WebP pictures, made for screens
 Version: @VERSION@
-Libs: -L${libdir} -lwebptrial
+Libs: -L${libdir} -ltabella
 Libs.private: -pthread -lm
 Cflags: -I${includedir}

@@ -1,5 +1,5 @@
-#ifndef WT_CHECK_H
-#define WT_CHECK_H
+#ifndef TAB_CHECK_H
+#define TAB_CHECK_H
 
 #include <stdio.h>
 #include <stdlib.h>

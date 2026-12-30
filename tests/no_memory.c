@@ -6,7 +6,7 @@
 #include <string.h>
 
 #include "check.h"
-#include "webptrial.h"
+#include "tabella.h"
 
 static _Atomic int left; /* requests until one fails; below 0 none does */
 
@@ -51,27 +51,27 @@ int main(void) {
             p[i * 3U + 1U] = (uint8_t)(is_photo ? y / 4U + noise : x / 9U % 50U);
             p[i * 3U + 2U] = (uint8_t)(is_photo ? x + y : 7U);
         }
-        const webptrial_picture picture = {.pixels = p, .stride = WIDTH * 3, .width = WIDTH, .height = HEIGHT};
+        const tabella_picture picture = {.pixels = p, .stride = WIDTH * 3, .width = WIDTH, .height = HEIGHT};
         uint8_t *file = NULL;
         size_t size = 0;
         atomic_store(&left, -1);
-        CHECK(webptrial_write(&picture, NULL, &file, &size) == WEBPTRIAL_OK);
+        CHECK(tabella_write(&picture, NULL, &file, &size) == TABELLA_OK);
         for (uint32_t threads = 1; threads <= 4U; threads += 3U) {
-            const webptrial_options options = {.threads = threads};
+            const tabella_options options = {.threads = threads};
             int n = 0;
             for (;; ++n) {
                 uint8_t *other = NULL;
                 size_t other_size = 0;
                 atomic_store(&left, n);
-                const webptrial_status status = webptrial_write(&picture, &options, &other, &other_size);
+                const tabella_status status = tabella_write(&picture, &options, &other, &other_size);
                 const int is_over = atomic_load(&left) >= 0;
                 atomic_store(&left, -1);
-                if (status == WEBPTRIAL_OK) { /* some requests can be done without */
+                if (status == TABELLA_OK) { /* some requests can be done without */
                     CHECK(other_size == size && memcmp(other, file, size) == 0);
                 } else {
-                    CHECK(status == WEBPTRIAL_NO_MEMORY && other == NULL);
+                    CHECK(status == TABELLA_NO_MEMORY && other == NULL);
                 }
-                webptrial_free(other);
+                tabella_free(other);
                 if (is_over) {
                     break;
                 }
@@ -82,17 +82,17 @@ int main(void) {
         for (;; ++n) {
             uint8_t *back = NULL;
             atomic_store(&left, n);
-            const webptrial_status status = webptrial_read_new(file, size, NULL, WEBPTRIAL_RGB, &back, NULL);
+            const tabella_status status = tabella_read_new(file, size, NULL, TABELLA_RGB, &back, NULL);
             const int is_over = atomic_load(&left) >= 0;
             atomic_store(&left, -1);
-            CHECK(status == WEBPTRIAL_OK ? memcmp(back, p, WIDTH * HEIGHT * 3) == 0 : status == WEBPTRIAL_NO_MEMORY);
-            webptrial_free(back);
+            CHECK(status == TABELLA_OK ? memcmp(back, p, WIDTH * HEIGHT * 3) == 0 : status == TABELLA_NO_MEMORY);
+            tabella_free(back);
             if (is_over) {
                 break;
             }
         }
         printf("reading: %d requests\n", n);
-        webptrial_free(file);
+        tabella_free(file);
     }
     free(p);
     return 0;

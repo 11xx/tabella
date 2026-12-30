@@ -6,7 +6,7 @@
 
 #include "cpu.h"
 
-#if WT_X86
+#if TAB_X86
 #include <immintrin.h>
 #endif
 
@@ -17,9 +17,9 @@ enum {
     LOGS = 256,
 };
 
-bool wt_traits_are_empty(const wt_traits *t) {
+bool tab_traits_are_empty(const tab_traits *t) {
     uint32_t total = 0;
-    for (uint32_t k = 0; k < WT_TRAITS; ++k) {
+    for (uint32_t k = 0; k < TAB_TRAITS; ++k) {
         total |= t->of[k];
     }
     return total == 0U;
@@ -43,13 +43,13 @@ static void price(const uint32_t *sums, int16_t *cost) {
     }
 }
 
-#if WT_X86
-static WT_AVX2 uint32_t cheapest_quickly(const wt_traits *t, const int16_t (*cost)[WT_TRAITS], uint32_t groups) {
+#if TAB_X86
+static TAB_AVX2 uint32_t cheapest_quickly(const tab_traits *t, const int16_t (*cost)[TAB_TRAITS], uint32_t groups) {
     int32_t least = INT32_MAX;
     uint32_t best = 0;
     for (uint32_t g = 0; g < groups; ++g) {
         __m256i sum = _mm256_setzero_si256();
-        for (uint32_t k = 0; k < WT_TRAITS; k += 16U) {
+        for (uint32_t k = 0; k < TAB_TRAITS; k += 16U) {
             const __m256i n = _mm256_loadu_si256((const __m256i *)(const void *)(t->of + k));
             const __m256i c = _mm256_loadu_si256((const __m256i *)(const void *)(cost[g] + k));
             sum = _mm256_add_epi32(sum, _mm256_madd_epi16(n, c));
@@ -64,9 +64,9 @@ static WT_AVX2 uint32_t cheapest_quickly(const wt_traits *t, const int16_t (*cos
 }
 #endif
 
-static uint32_t cheapest(const wt_traits *t, const int16_t (*cost)[WT_TRAITS], uint32_t groups) {
-#if WT_X86
-    if (wt_cpu_has_avx2()) {
+static uint32_t cheapest(const tab_traits *t, const int16_t (*cost)[TAB_TRAITS], uint32_t groups) {
+#if TAB_X86
+    if (tab_cpu_has_avx2()) {
         return cheapest_quickly(t, cost, groups);
     }
 #endif
@@ -74,7 +74,7 @@ static uint32_t cheapest(const wt_traits *t, const int16_t (*cost)[WT_TRAITS], u
     uint32_t best = 0;
     for (uint32_t g = 0; g < groups; ++g) {
         int32_t total = 0;
-        for (uint32_t k = 0; k < WT_TRAITS; ++k) {
+        for (uint32_t k = 0; k < TAB_TRAITS; ++k) {
             total += (int32_t)t->of[k] * cost[g][k];
         }
         best = (total < least) ? g : best;
@@ -84,10 +84,10 @@ static uint32_t cheapest(const wt_traits *t, const int16_t (*cost)[WT_TRAITS], u
 }
 
 typedef struct sorting {
-    const wt_traits *traits;
+    const tab_traits *traits;
     const uint32_t *filled; /* the tiles that have traits */
     uint32_t count, groups;
-    int16_t cost[WT_MOST_GROUPS][WT_TRAITS];
+    int16_t cost[TAB_MOST_GROUPS][TAB_TRAITS];
     uint8_t *group;
 } sorting;
 
@@ -98,26 +98,26 @@ static void sort_task(void *context, uint32_t worker, uint32_t index) {
     const uint32_t to = (s->count - from < CHUNK) ? s->count : from + CHUNK;
     for (uint32_t f = from; f < to; ++f) {
         s->group[s->filled[f]] =
-            (uint8_t)cheapest(&s->traits[s->filled[f]], (const int16_t (*)[WT_TRAITS])s->cost, s->groups);
+            (uint8_t)cheapest(&s->traits[s->filled[f]], (const int16_t (*)[TAB_TRAITS])s->cost, s->groups);
     }
 }
 
-uint32_t wt_groups_sort(wt_pool *pool, const wt_traits *traits, uint32_t tiles, uint8_t *group) {
+uint32_t tab_groups_sort(tab_pool *pool, const tab_traits *traits, uint32_t tiles, uint8_t *group) {
     uint32_t *filled = malloc(tiles * sizeof *filled);
     if (filled == NULL) {
         return 0;
     }
     sorting s = {.traits = traits, .filled = filled, .group = group};
     for (uint32_t t = 0; t < tiles; ++t) {
-        if (!wt_traits_are_empty(&traits[t])) {
+        if (!tab_traits_are_empty(&traits[t])) {
             filled[s.count++] = t;
         }
     }
-    s.groups = (s.count < WT_MOST_GROUPS) ? s.count : WT_MOST_GROUPS;
-    uint32_t sums[WT_MOST_GROUPS][WT_TRAITS] = {{0}};
+    s.groups = (s.count < TAB_MOST_GROUPS) ? s.count : TAB_MOST_GROUPS;
+    uint32_t sums[TAB_MOST_GROUPS][TAB_TRAITS] = {{0}};
     for (uint32_t g = 0; g < s.groups; ++g) { /* begin with tiles from all over the picture */
-        const wt_traits *t = &traits[filled[(uint64_t)g * s.count / s.groups]];
-        for (uint32_t k = 0; k < WT_TRAITS; ++k) {
+        const tab_traits *t = &traits[filled[(uint64_t)g * s.count / s.groups]];
+        for (uint32_t k = 0; k < TAB_TRAITS; ++k) {
             sums[g][k] = t->of[k];
         }
     }
@@ -128,9 +128,9 @@ uint32_t wt_groups_sort(wt_pool *pool, const wt_traits *traits, uint32_t tiles, 
         }
         memset(sums, 0, sizeof sums);
         for (uint32_t f = 0; f < s.count; f += sampled) {
-            const wt_traits *t = &traits[filled[f]];
-            uint32_t *sum = sums[cheapest(t, (const int16_t (*)[WT_TRAITS])s.cost, s.groups)];
-            for (uint32_t k = 0; k < WT_TRAITS; ++k) {
+            const tab_traits *t = &traits[filled[f]];
+            uint32_t *sum = sums[cheapest(t, (const int16_t (*)[TAB_TRAITS])s.cost, s.groups)];
+            for (uint32_t k = 0; k < TAB_TRAITS; ++k) {
                 sum[k] += t->of[k];
             }
         }
@@ -139,7 +139,7 @@ uint32_t wt_groups_sort(wt_pool *pool, const wt_traits *traits, uint32_t tiles, 
         for (uint32_t g = 0; g < s.groups; ++g) {
             price(sums[g], s.cost[g]);
         }
-        wt_pool_run(pool, (s.count + CHUNK - 1U) / CHUNK, sort_task, &s);
+        tab_pool_run(pool, (s.count + CHUNK - 1U) / CHUNK, sort_task, &s);
     }
     free(filled);
     return (s.groups > 0U) ? s.groups : 1U;
@@ -173,20 +173,20 @@ static float bits_of(const logs *l, const uint32_t *a, const uint32_t *b, uint32
     return (used < 2U) ? 12.0F : weigh(l, total) - sum + 30.0F + 3.5F * (float)used;
 }
 
-static float bits_of_counts(const logs *l, const wt_counts *a, const wt_counts *b, uint32_t greens) {
+static float bits_of_counts(const logs *l, const tab_counts *a, const tab_counts *b, uint32_t greens) {
     const bool both = b != NULL;
     return bits_of(l, a->green, both ? b->green : NULL, greens) + bits_of(l, a->red, both ? b->red : NULL, 256) +
            bits_of(l, a->blue, both ? b->blue : NULL, 256) + bits_of(l, a->alpha, both ? b->alpha : NULL, 256) +
-           bits_of(l, a->distance, both ? b->distance : NULL, WT_DISTANCE_SYMBOLS);
+           bits_of(l, a->distance, both ? b->distance : NULL, TAB_DISTANCE_SYMBOLS);
 }
 
 typedef struct joining {
-    const wt_counts *c;
+    const tab_counts *c;
     uint32_t groups, greens;
     logs logs;
-    float own[WT_MOST_GROUPS];
-    float saved[WT_MOST_GROUPS][WT_MOST_GROUPS]; /* by joining the first, which is less, and the second */
-    bool gone[WT_MOST_GROUPS];
+    float own[TAB_MOST_GROUPS];
+    float saved[TAB_MOST_GROUPS][TAB_MOST_GROUPS]; /* by joining the first, which is less, and the second */
+    bool gone[TAB_MOST_GROUPS];
     uint32_t joined; /* the group whose savings have changed */
 } joining;
 
@@ -216,7 +216,7 @@ static void renew_task(void *context, uint32_t worker, uint32_t index) {
     }
 }
 
-void wt_counts_add(wt_counts *to, const wt_counts *from, uint32_t greens) {
+void tab_counts_add(tab_counts *to, const tab_counts *from, uint32_t greens) {
     for (uint32_t s = 0; s < greens; ++s) {
         to->green[s] += from->green[s];
     }
@@ -225,22 +225,22 @@ void wt_counts_add(wt_counts *to, const wt_counts *from, uint32_t greens) {
         to->blue[s] += from->blue[s];
         to->alpha[s] += from->alpha[s];
     }
-    for (uint32_t s = 0; s < WT_DISTANCE_SYMBOLS; ++s) {
+    for (uint32_t s = 0; s < TAB_DISTANCE_SYMBOLS; ++s) {
         to->distance[s] += from->distance[s];
     }
 }
 
-uint32_t wt_groups_join(wt_pool *pool, wt_counts *c, uint32_t groups, uint32_t greens, uint8_t *renamed) {
+uint32_t tab_groups_join(tab_pool *pool, tab_counts *c, uint32_t groups, uint32_t greens, uint8_t *renamed) {
     joining j = {.c = c, .groups = groups, .greens = greens};
-    uint32_t into[WT_MOST_GROUPS];
+    uint32_t into[TAB_MOST_GROUPS];
     for (uint32_t i = 0; i < LOGS; ++i) {
         j.logs.of[i] = log2f(1.0F + (float)i / (float)LOGS);
     }
     for (uint32_t g = 0; g < groups; ++g) {
         into[g] = g;
     }
-    wt_pool_run(pool, groups, own_task, &j);
-    wt_pool_run(pool, groups, pairs_task, &j);
+    tab_pool_run(pool, groups, own_task, &j);
+    tab_pool_run(pool, groups, pairs_task, &j);
     for (;;) {
         float most = 0;
         uint32_t first = 0;
@@ -257,17 +257,17 @@ uint32_t wt_groups_join(wt_pool *pool, wt_counts *c, uint32_t groups, uint32_t g
         if (most <= 0.0F) {
             break;
         }
-        wt_counts_add(&c[first], &c[second], greens);
+        tab_counts_add(&c[first], &c[second], greens);
         j.gone[second] = true;
         for (uint32_t g = 0; g < groups; ++g) {
             into[g] = (into[g] == second) ? first : into[g];
         }
         j.joined = first;
         own_task(&j, 0, first);
-        wt_pool_run(pool, groups, renew_task, &j);
+        tab_pool_run(pool, groups, renew_task, &j);
     }
     uint32_t left = 0;
-    uint8_t name[WT_MOST_GROUPS] = {0};
+    uint8_t name[TAB_MOST_GROUPS] = {0};
     for (uint32_t g = 0; g < groups; ++g) {
         if (!j.gone[g]) {
             if (left != g) {

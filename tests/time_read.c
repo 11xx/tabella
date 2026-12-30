@@ -4,7 +4,7 @@
 #include <time.h>
 #include <webp/decode.h>
 
-#include "webptrial.h"
+#include "tabella.h"
 
 static double now(void) {
     struct timespec t;
@@ -28,7 +28,7 @@ int main(int argc, char **argv) {
             if (getenv("LIBWEBP") != NULL) {
                 p = WebPDecodeRGB(file, size, &w, &h);
             } else {
-                webptrial_read_new(file, size, NULL, WEBPTRIAL_RGB, &p, NULL);
+                tabella_read_new(file, size, NULL, TABELLA_RGB, &p, NULL);
             }
             t = now() - t;
             least = t < least ? t : least;

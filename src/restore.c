@@ -4,7 +4,7 @@
 
 #include "cpu.h"
 
-#if WT_X86
+#if TAB_X86
 #include <immintrin.h>
 #endif
 
@@ -44,7 +44,7 @@ UNDO(undo_top_left, (above - 1)[i])
 UNDO(undo_mean_top_left, mean((above - 1)[i], above[i]))
 UNDO(undo_mean_top_right, mean(above[i], above[i + 1U]))
 
-#if WT_X86
+#if TAB_X86
 
 static inline __m128i one(uint32_t p) {
     return _mm_cvtsi32_si128((int)p);
@@ -183,11 +183,11 @@ static const undo_guess guesses[GUESSES] = {
     undo_black,
 };
 
-static uint32_t tiles_across(const wt_change *c) {
+static uint32_t tiles_across(const tab_change *c) {
     return (c->width + (1U << c->bits) - 1U) >> c->bits;
 }
 
-static void undo_guesses(const wt_change *c, uint32_t *above, uint32_t y, uint32_t *p) {
+static void undo_guesses(const tab_change *c, uint32_t *above, uint32_t y, uint32_t *p) {
     if (y == 0U) {
         p[0] = plus(p[0], 0xFF000000U);
         undo_left(above, c->width - 1U, p + 1);
@@ -217,7 +217,7 @@ static inline uint32_t part_of(int32_t factor, uint32_t colour) {
     return (uint32_t)((int32_t)(int8_t)factor * (int8_t)colour >> 5);
 }
 
-static void undo_cross(const wt_change *c, uint32_t y, uint32_t *p) {
+static void undo_cross(const tab_change *c, uint32_t y, uint32_t *p) {
     const uint32_t *tiles = c->data + (size_t)(y >> c->bits) * tiles_across(c);
     for (uint32_t x = 0; x < c->width;) {
         const uint32_t t = tiles[x >> c->bits];
@@ -239,7 +239,7 @@ static void undo_green(uint32_t *p, uint32_t width) {
     }
 }
 
-static void undo_colours(const wt_change *c, uint32_t *p) {
+static void undo_colours(const tab_change *c, uint32_t *p) {
     const uint32_t each = 8U >> c->bits;
     const uint32_t mask = (1U << each) - 1U;
     for (uint32_t x = c->width; x-- > 0U;) { /* backwards, as there are more pixels than before */
@@ -249,30 +249,30 @@ static void undo_colours(const wt_change *c, uint32_t *p) {
     }
 }
 
-void wt_restore_row(wt_changes *c, uint32_t y, uint32_t *row) {
+void tab_restore_row(tab_changes *c, uint32_t y, uint32_t *row) {
     for (uint32_t i = c->count; i-- > 0U;) {
-        const wt_change *change = &c->at[i];
+        const tab_change *change = &c->at[i];
         switch (change->kind) {
-        case WT_GUESS:
+        case TAB_GUESS:
             undo_guesses(change, c->above, y, row);
             break;
-        case WT_CROSS:
+        case TAB_CROSS:
             undo_cross(change, y, row);
             break;
-        case WT_GREEN:
+        case TAB_GREEN:
             undo_green(row, change->width);
             break;
-        case WT_COLOURS:
+        case TAB_COLOURS:
             undo_colours(change, row);
             break;
         }
     }
 }
 
-#if WT_X86
+#if TAB_X86
 /* Returns how many pixels it stored; the rest are left to the caller. */
-static WT_AVX2 uint32_t store_quickly(const uint32_t *row, uint32_t width, uint32_t bytes, bool is_blue_first,
-                                      bool is_opaque, uint8_t *out) {
+static TAB_AVX2 uint32_t store_quickly(const uint32_t *row, uint32_t width, uint32_t bytes, bool is_blue_first,
+                                       bool is_opaque, uint8_t *out) {
     const __m256i opaque = _mm256_set1_epi32(is_opaque ? (int)0xFF000000U : 0);
     const __m256i order = _mm256_broadcastsi128_si256(
         is_blue_first ? _mm_setr_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
@@ -299,11 +299,11 @@ static WT_AVX2 uint32_t store_quickly(const uint32_t *row, uint32_t width, uint3
 }
 #endif
 
-void wt_store_row(const uint32_t *row, uint32_t width, uint32_t bytes, bool is_blue_first, bool is_opaque,
-                  uint8_t *out) {
+void tab_store_row(const uint32_t *row, uint32_t width, uint32_t bytes, bool is_blue_first, bool is_opaque,
+                   uint8_t *out) {
     uint32_t x = 0;
-#if WT_X86
-    if (wt_cpu_has_avx2()) {
+#if TAB_X86
+    if (tab_cpu_has_avx2()) {
         x = store_quickly(row, width, bytes, is_blue_first, is_opaque, out);
     }
 #endif

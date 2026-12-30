@@ -4,7 +4,7 @@
 #include <string.h>
 
 #include "check.h"
-#include "webptrial.h"
+#include "tabella.h"
 
 enum {
     WIDTH = 70,
@@ -17,52 +17,52 @@ static void write_calls(void) {
     uint8_t *const before = pixels;
     uint8_t *file = before;
     size_t size = 7;
-    const webptrial_picture good = {
-        .pixels = pixels, .stride = (size_t)WIDTH * 4U, .width = WIDTH, .height = HEIGHT, .layout = WEBPTRIAL_RGBA};
-    webptrial_picture p = good;
+    const tabella_picture good = {
+        .pixels = pixels, .stride = (size_t)WIDTH * 4U, .width = WIDTH, .height = HEIGHT, .layout = TABELLA_RGBA};
+    tabella_picture p = good;
     p.width = 0;
-    CHECK(webptrial_write(&p, NULL, &file, &size) == WEBPTRIAL_BAD_ARGUMENT);
+    CHECK(tabella_write(&p, NULL, &file, &size) == TABELLA_BAD_ARGUMENT);
     p = good;
     p.height = 0;
-    CHECK(webptrial_write(&p, NULL, &file, &size) == WEBPTRIAL_BAD_ARGUMENT);
+    CHECK(tabella_write(&p, NULL, &file, &size) == TABELLA_BAD_ARGUMENT);
     p = good;
     p.stride -= 1U;
-    CHECK(webptrial_write(&p, NULL, &file, &size) == WEBPTRIAL_BAD_ARGUMENT);
+    CHECK(tabella_write(&p, NULL, &file, &size) == TABELLA_BAD_ARGUMENT);
     p = good;
     p.pixels = NULL;
-    CHECK(webptrial_write(&p, NULL, &file, &size) == WEBPTRIAL_BAD_ARGUMENT);
+    CHECK(tabella_write(&p, NULL, &file, &size) == TABELLA_BAD_ARGUMENT);
     p = good;
-    p.layout = (webptrial_layout)99;
-    CHECK(webptrial_write(&p, NULL, &file, &size) == WEBPTRIAL_BAD_ARGUMENT);
+    p.layout = (tabella_layout)99;
+    CHECK(tabella_write(&p, NULL, &file, &size) == TABELLA_BAD_ARGUMENT);
     p = good;
-    p.height = WEBPTRIAL_MOST_SIDE + 1;
-    CHECK(webptrial_write(&p, NULL, &file, &size) == WEBPTRIAL_TOO_LARGE);
+    p.height = TABELLA_MOST_SIDE + 1;
+    CHECK(tabella_write(&p, NULL, &file, &size) == TABELLA_TOO_LARGE);
     CHECK(file == before && size == 7U);
 }
 
 static void read_calls(void) {
-    const webptrial_picture picture = {
-        .pixels = pixels, .stride = (size_t)WIDTH * 4U, .width = WIDTH, .height = HEIGHT, .layout = WEBPTRIAL_RGBA};
+    const tabella_picture picture = {
+        .pixels = pixels, .stride = (size_t)WIDTH * 4U, .width = WIDTH, .height = HEIGHT, .layout = TABELLA_RGBA};
     uint8_t *file = NULL;
     size_t size = 0;
-    CHECK(webptrial_write(&picture, NULL, &file, &size) == WEBPTRIAL_OK);
-    webptrial_info info;
-    CHECK(webptrial_read_info(file, size, &info) == WEBPTRIAL_OK);
+    CHECK(tabella_write(&picture, NULL, &file, &size) == TABELLA_OK);
+    tabella_info info;
+    CHECK(tabella_read_info(file, size, &info) == TABELLA_OK);
     CHECK(info.width == WIDTH && info.height == HEIGHT && info.can_read && !info.has_profile);
     static uint8_t back[sizeof pixels];
     const size_t stride = (size_t)WIDTH * 4U;
-    CHECK(webptrial_read(file, size, NULL, WEBPTRIAL_RGBA, back, stride - 1U) == WEBPTRIAL_BAD_ARGUMENT);
-    CHECK(webptrial_read(file, size, NULL, (webptrial_layout)99, back, stride) == WEBPTRIAL_BAD_ARGUMENT);
-    CHECK(webptrial_read(file, size, NULL, WEBPTRIAL_RGBA, back, stride) == WEBPTRIAL_OK);
+    CHECK(tabella_read(file, size, NULL, TABELLA_RGBA, back, stride - 1U) == TABELLA_BAD_ARGUMENT);
+    CHECK(tabella_read(file, size, NULL, (tabella_layout)99, back, stride) == TABELLA_BAD_ARGUMENT);
+    CHECK(tabella_read(file, size, NULL, TABELLA_RGBA, back, stride) == TABELLA_OK);
     CHECK(memcmp(back, pixels, sizeof back) == 0);
     for (size_t cut = 0; cut < size; ++cut) {
-        CHECK(webptrial_read(file, cut, NULL, WEBPTRIAL_RGBA, back, stride) == WEBPTRIAL_CUT_OFF);
+        CHECK(tabella_read(file, cut, NULL, TABELLA_RGBA, back, stride) == TABELLA_CUT_OFF);
     }
     uint8_t *made = NULL;
     file[0] = 'X';
-    CHECK(webptrial_read_new(file, size, NULL, WEBPTRIAL_RGBA, &made, NULL) == WEBPTRIAL_NOT_WEBP && made == NULL);
-    webptrial_free(file);
-    webptrial_free(NULL);
+    CHECK(tabella_read_new(file, size, NULL, TABELLA_RGBA, &made, NULL) == TABELLA_NOT_WEBP && made == NULL);
+    tabella_free(file);
+    tabella_free(NULL);
 }
 
 int main(void) {

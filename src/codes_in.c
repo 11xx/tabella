@@ -7,12 +7,12 @@ enum {
     MOST_BITS = 15,
     MOST_ROOT = 10,
     CODE_LENGTHS = 19,
-    MOST_SYMBOLS = WT_FIRST_CACHED + (1 << WT_MOST_CACHE_BITS),
+    MOST_SYMBOLS = TAB_FIRST_CACHED + (1 << TAB_MOST_CACHE_BITS),
     LEAST_PAIRED = 1 << 12, /* pixels */
     MOST_ENTRIES = 1 << (MOST_BITS + 1), /* of a table: its root, and up to 32 for each of those entries */
 };
 
-static bool make_room(wt_groups *g, uint32_t more) {
+static bool make_room(tab_groups *g, uint32_t more) {
     if (g->room - g->used >= more) {
         return true;
     }
@@ -38,7 +38,7 @@ static uint32_t reversed(uint32_t code, uint32_t bits) {
 }
 
 /* Makes a table from the lengths of a code, which has to use up all bits or have only one symbol. */
-static wt_result build(wt_groups *g, const uint8_t *lengths, uint32_t symbols, wt_table *out) {
+static tab_result build(tab_groups *g, const uint8_t *lengths, uint32_t symbols, tab_table *out) {
     uint32_t count[MOST_BITS + 2] = {0};
     for (uint32_t s = 0; s < symbols; ++s) {
         count[lengths[s]] += 1U;
@@ -54,7 +54,7 @@ static wt_result build(wt_groups *g, const uint8_t *lengths, uint32_t symbols, w
         place[bits + 1U] = place[bits] + count[bits];
     }
     if (used == 0U || (space != 1U << MOST_BITS && used != 1U)) {
-        return WT_BROKEN;
+        return TAB_BROKEN;
     }
     uint16_t sorted[MOST_SYMBOLS];
     for (uint32_t s = 0; s < symbols; ++s) {
@@ -64,14 +64,14 @@ static wt_result build(wt_groups *g, const uint8_t *lengths, uint32_t symbols, w
     }
     const uint32_t root = (used == 1U) ? 0U : (longest < MOST_ROOT) ? longest : MOST_ROOT;
     if (!make_room(g, (longest > MOST_ROOT) ? MOST_ENTRIES : 1U << root)) {
-        return WT_FULL;
+        return TAB_FULL;
     }
     uint32_t *table = g->entries + g->used;
-    *out = (wt_table){.first = g->used, .mask = (1U << root) - 1U, .root = root};
+    *out = (tab_table){.first = g->used, .mask = (1U << root) - 1U, .root = root};
     if (used == 1U) {
         table[0] = (uint32_t)sorted[0] << 16U;
         g->used += 1U;
-        return WT_FINE;
+        return TAB_FINE;
     }
     uint32_t end = 1U << root;
     uint32_t code = 0;
@@ -111,74 +111,74 @@ static wt_result build(wt_groups *g, const uint8_t *lengths, uint32_t symbols, w
         }
     }
     g->used += end;
-    return WT_FINE;
+    return TAB_FINE;
 }
 
-static wt_result read_lengths(wt_groups *g, wt_in *in, uint8_t *lengths, uint32_t symbols) {
+static tab_result read_lengths(tab_groups *g, tab_in *in, uint8_t *lengths, uint32_t symbols) {
     static const uint8_t order[CODE_LENGTHS] = {17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
     uint8_t small[CODE_LENGTHS] = {0};
-    const uint32_t listed = 4U + wt_in_take(in, 4);
+    const uint32_t listed = 4U + tab_in_take(in, 4);
     for (uint32_t i = 0; i < listed; ++i) {
-        small[order[i]] = (uint8_t)wt_in_take(in, 3);
+        small[order[i]] = (uint8_t)tab_in_take(in, 3);
     }
     uint32_t most = symbols;
-    if (wt_in_take(in, 1) != 0U) {
-        const uint32_t bits = 2U + 2U * wt_in_take(in, 3);
-        most = 2U + wt_in_take(in, bits);
+    if (tab_in_take(in, 1) != 0U) {
+        const uint32_t bits = 2U + 2U * tab_in_take(in, 3);
+        most = 2U + tab_in_take(in, bits);
         if (most > symbols) {
-            return WT_BROKEN;
+            return TAB_BROKEN;
         }
     }
     const uint32_t used = g->used;
-    wt_table t;
-    const wt_result result = build(g, small, CODE_LENGTHS, &t);
-    if (result != WT_FINE) {
+    tab_table t;
+    const tab_result result = build(g, small, CODE_LENGTHS, &t);
+    if (result != TAB_FINE) {
         return result;
     }
     g->used = used; /* the table is only needed here */
     uint8_t before = 8;
     for (uint32_t s = 0; s < symbols && most > 0U; --most) {
-        wt_in_refill(in);
-        const uint32_t item = wt_take_symbol(in, g->entries, t);
+        tab_in_refill(in);
+        const uint32_t item = tab_take_symbol(in, g->entries, t);
         if (item < 16U) {
             lengths[s++] = (uint8_t)item;
             before = (item != 0U) ? (uint8_t)item : before;
             continue;
         }
-        const uint32_t repeats = (item == 16U)   ? 3U + wt_in_take(in, 2)
-                                 : (item == 17U) ? 3U + wt_in_take(in, 3)
-                                                 : 11U + wt_in_take(in, 7);
+        const uint32_t repeats = (item == 16U)   ? 3U + tab_in_take(in, 2)
+                                 : (item == 17U) ? 3U + tab_in_take(in, 3)
+                                                 : 11U + tab_in_take(in, 7);
         if (repeats > symbols - s) {
-            return WT_BROKEN;
+            return TAB_BROKEN;
         }
         memset(lengths + s, (item == 16U) ? before : 0, repeats);
         s += repeats;
     }
-    return WT_FINE;
+    return TAB_FINE;
 }
 
-static wt_result read_code(wt_groups *g, wt_in *in, uint32_t symbols, wt_table *out) {
+static tab_result read_code(tab_groups *g, tab_in *in, uint32_t symbols, tab_table *out) {
     uint8_t lengths[MOST_SYMBOLS] = {0};
-    if (wt_in_take(in, 1) == 0U) {
-        const wt_result result = read_lengths(g, in, lengths, symbols);
-        if (result != WT_FINE) {
+    if (tab_in_take(in, 1) == 0U) {
+        const tab_result result = read_lengths(g, in, lengths, symbols);
+        if (result != TAB_FINE) {
             return result;
         }
     } else {
-        const bool has_two = wt_in_take(in, 1) != 0U;
-        const uint32_t first = wt_in_take(in, (wt_in_take(in, 1) != 0U) ? 8 : 1);
-        const uint32_t second = has_two ? wt_in_take(in, 8) : first;
+        const bool has_two = tab_in_take(in, 1) != 0U;
+        const uint32_t first = tab_in_take(in, (tab_in_take(in, 1) != 0U) ? 8 : 1);
+        const uint32_t second = has_two ? tab_in_take(in, 8) : first;
         if (first >= symbols || second >= symbols) {
-            return WT_BROKEN;
+            return TAB_BROKEN;
         }
         lengths[first] = 1;
         lengths[second] = 1;
     }
-    return wt_in_is_over(in) ? WT_BROKEN : build(g, lengths, symbols, out);
+    return tab_in_is_over(in) ? TAB_BROKEN : build(g, lengths, symbols, out);
 }
 
 /* The symbol that bits begin with, and its length, or a length over most when they are too few to tell. */
-static uint32_t look_up(const uint32_t *entries, wt_table t, uint32_t bits, uint32_t *length) {
+static uint32_t look_up(const uint32_t *entries, tab_table t, uint32_t bits, uint32_t *length) {
     const uint32_t *table = entries + t.first;
     uint32_t e = table[bits & t.mask];
     const uint32_t deeper = e >> 8U & 255U;
@@ -190,21 +190,21 @@ static uint32_t look_up(const uint32_t *entries, wt_table t, uint32_t bits, uint
 }
 
 /* Builds the table for red and blue together where there are enough pixels to pay for it. */
-static void build_pairs(const uint32_t *entries, wt_group *g, uint32_t pixels) {
+static void build_pairs(const uint32_t *entries, tab_group *g, uint32_t pixels) {
     if (pixels < LEAST_PAIRED || g->is_green_only || g->alpha.mask != 0U) {
         return;
     }
-    uint32_t *pairs = calloc((size_t)1 << WT_PAIR_BITS, sizeof *pairs);
+    uint32_t *pairs = calloc((size_t)1 << TAB_PAIR_BITS, sizeof *pairs);
     if (pairs == NULL) {
         return; /* it goes without */
     }
-    for (uint32_t i = 0; i < 1U << WT_PAIR_BITS; ++i) {
+    for (uint32_t i = 0; i < 1U << TAB_PAIR_BITS; ++i) {
         uint32_t red_bits;
         uint32_t blue_bits;
         const uint32_t red = look_up(entries, g->red, i, &red_bits);
-        if (red_bits < WT_PAIR_BITS) {
+        if (red_bits < TAB_PAIR_BITS) {
             const uint32_t blue = look_up(entries, g->blue, i >> red_bits, &blue_bits);
-            if (red_bits + blue_bits <= WT_PAIR_BITS) {
+            if (red_bits + blue_bits <= TAB_PAIR_BITS) {
                 pairs[i] = red << 16U | blue | (red_bits + blue_bits) << 8U;
             }
         }
@@ -213,23 +213,23 @@ static void build_pairs(const uint32_t *entries, wt_group *g, uint32_t pixels) {
     g->pairs = pairs;
 }
 
-wt_result wt_groups_read(wt_groups *g, wt_in *in, uint32_t count, uint32_t cache_bits, uint32_t pixels) {
+tab_result tab_groups_read(tab_groups *g, tab_in *in, uint32_t count, uint32_t cache_bits, uint32_t pixels) {
     if (count > g->most / sizeof *g->at) {
-        return WT_FULL;
+        return TAB_FULL;
     }
     g->at = calloc(count, sizeof *g->at);
     if (g->at == NULL) {
-        return WT_FULL;
+        return TAB_FULL;
     }
     g->count = count;
-    const uint32_t greens = WT_FIRST_CACHED + ((cache_bits != 0U) ? 1U << cache_bits : 0U);
+    const uint32_t greens = TAB_FIRST_CACHED + ((cache_bits != 0U) ? 1U << cache_bits : 0U);
     for (uint32_t i = 0; i < count; ++i) {
-        wt_group *o = &g->at[i];
-        wt_table *const tables[] = {&o->green, &o->red, &o->blue, &o->alpha, &o->distance};
-        const uint32_t symbols[] = {greens, 256, 256, 256, WT_DISTANCE_SYMBOLS};
+        tab_group *o = &g->at[i];
+        tab_table *const tables[] = {&o->green, &o->red, &o->blue, &o->alpha, &o->distance};
+        const uint32_t symbols[] = {greens, 256, 256, 256, TAB_DISTANCE_SYMBOLS};
         for (int t = 0; t < 5; ++t) {
-            const wt_result result = read_code(g, in, symbols[t], tables[t]);
-            if (result != WT_FINE) {
+            const tab_result result = read_code(g, in, symbols[t], tables[t]);
+            if (result != TAB_FINE) {
                 return result;
             }
         }
@@ -240,14 +240,14 @@ wt_result wt_groups_read(wt_groups *g, wt_in *in, uint32_t count, uint32_t cache
         }
         build_pairs(g->entries, o, pixels / count);
     }
-    return WT_FINE;
+    return TAB_FINE;
 }
 
-void wt_groups_free(wt_groups *g) {
+void tab_groups_free(tab_groups *g) {
     for (uint32_t i = 0; i < g->count; ++i) {
         free(g->at[i].pairs);
     }
     free(g->at);
     free(g->entries);
-    *g = (wt_groups){0};
+    *g = (tab_groups){0};
 }

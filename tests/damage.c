@@ -7,7 +7,7 @@
 #include <webp/encode.h>
 
 #include "check.h"
-#include "webptrial.h"
+#include "tabella.h"
 
 static uint64_t state;
 
@@ -43,16 +43,16 @@ static void read_once(const uint8_t *file, size_t size, size_t memory) {
     uint8_t *exact = malloc(size != 0U ? size : 1U);
     CHECK(exact != NULL);
     memcpy(exact, file, size);
-    webptrial_info info;
-    const webptrial_status status = webptrial_read_info(exact, size, &info);
-    if (status == WEBPTRIAL_OK && (uint64_t)info.width * info.height < 1U << 22U) {
-        const webptrial_options options = {.memory = memory};
-        const webptrial_layout layout = (webptrial_layout)any(6);
+    tabella_info info;
+    const tabella_status status = tabella_read_info(exact, size, &info);
+    if (status == TABELLA_OK && (uint64_t)info.width * info.height < 1U << 22U) {
+        const tabella_options options = {.memory = memory};
+        const tabella_layout layout = (tabella_layout)any(6);
         uint8_t *pixels = NULL;
-        const webptrial_status read = webptrial_read_new(exact, size, &options, layout, &pixels, NULL);
-        CHECK((read == WEBPTRIAL_OK) == (pixels != NULL));
-        CHECK(info.can_read || read == WEBPTRIAL_UNSUPPORTED);
-        webptrial_free(pixels);
+        const tabella_status read = tabella_read_new(exact, size, &options, layout, &pixels, NULL);
+        CHECK((read == TABELLA_OK) == (pixels != NULL));
+        CHECK(info.can_read || read == TABELLA_UNSUPPORTED);
+        tabella_free(pixels);
     }
     free(exact);
 }
@@ -96,13 +96,13 @@ int main(int argc, char **argv) {
         uint8_t *p = malloc((size_t)w * h * 4U);
         CHECK(p != NULL);
         draw(p, w, h);
-        const webptrial_picture picture = {
-            .pixels = p, .stride = (size_t)w * 4U, .width = w, .height = h, .layout = WEBPTRIAL_RGBA};
+        const tabella_picture picture = {
+            .pixels = p, .stride = (size_t)w * 4U, .width = w, .height = h, .layout = TABELLA_RGBA};
         uint8_t *file = NULL;
         size_t size = 0;
-        CHECK(webptrial_write(&picture, NULL, &file, &size) == WEBPTRIAL_OK);
+        CHECK(tabella_write(&picture, NULL, &file, &size) == TABELLA_OK);
         break_file(file, size);
-        webptrial_free(file);
+        tabella_free(file);
 
         WebPConfig config;
         WebPPicture theirs;
