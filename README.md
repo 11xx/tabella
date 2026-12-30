@@ -1,8 +1,10 @@
 # tabella
 
-Saves screenshots as lossless WebP about eight times faster than libwebp, at nearly the same size.
+Writes lossless WebP about eight times faster than libwebp, at nearly the same size.
 
-Lossless WebP opens in every browser and makes small files, but libwebp needs a while to write them. Its fastest level is quicker and gives up most of what makes the format worth it. This library doesn't make you choose:
+WebP is really two formats. The lossy one replaces JPEG, and the lossless one replaces PNG. This library is for the lossless one: logos, drawings, screenshots, and photos that have to stay exact.
+
+It opens in every browser and makes small files, but libwebp needs a while to write them. Its fastest level is quicker and gives up most of what makes the format worth it. This library doesn't make you choose:
 
 | 25 screens, documents, maps and photos | Size | Save | Open |
 |---|---:|---:|---:|
@@ -36,7 +38,7 @@ tabella_write(&picture, NULL, &file, &size);
 
 This is a research preview.
 
-- It is lossless only, and won't open lossy or animated WebP files.
+- It is lossless only, and won't open lossy or animated WebP files. If a photo may lose a little, lossy WebP from libwebp is many times smaller.
 - No side can be longer than 16,383 pixels. That is a limit of WebP.
 - It doesn't write colour profiles yet. When it opens a file, it says whether there is one.
 - Its files are checked pixel by pixel with libwebp and FFmpeg. The reader has been given broken files and fuzzed, but nobody else has reviewed it.
