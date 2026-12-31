@@ -15,6 +15,8 @@ enum {
     ALPHA = 3,
     PARTS = 8, /* that a picture is judged by, at most, as if each had codes of its own */
     PART = 1 << 14, /* pixels that each of them has at least */
+    /* What a copy costs more than its symbols do, as pixels get better codes in the groups of a picture than here. */
+    FOR_COPY = 3 * TAB_BIT,
     HEADER = 10, /* bits for each symbol that occurs, to say what its code is; several groups may do so */
 };
 
@@ -284,7 +286,7 @@ bool tab_look_learn(tab_look *look, const uint32_t *pixels, uint32_t size, tab_m
     price_code(all->colours[best + 1U][ALPHA], 256, p->alpha);
     price_code(all->distance, TAB_DISTANCE_SYMBOLS, p->distance);
     for (uint32_t s = 0; s < TAB_DISTANCE_SYMBOLS; ++s) {
-        p->distance[s] = (uint16_t)(p->distance[s] + extra_bits(s) * TAB_BIT);
+        p->distance[s] = (uint16_t)(p->distance[s] + extra_bits(s) * TAB_BIT + FOR_COPY);
         look->bits += all->distance[s] * extra_bits(s);
     }
     for (uint32_t s = 0; s < TAB_LENGTH_SYMBOLS; ++s) {
