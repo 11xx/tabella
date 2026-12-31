@@ -115,6 +115,36 @@ static void read_many_groups(void) {
     tabella_free(back);
 }
 
+/*
+ * A cache that nothing was put into holds black without alpha, so files need no code for such an alpha. Here one other
+ * colour has the place in the cache that opaque black has, and is lost if one is taken for the other.
+ */
+static void read_empty_places(uint8_t *p) {
+    enum {
+        BITS = 10, /* of the cache that both libraries use for such pictures */
+        SIDE = 64,
+    };
+    const uint32_t place = 0xFF000000U * 0x1E35A7BDU >> (32 - BITS);
+    uint32_t rival = 0xFF000001U; /* as it is coded: green was taken from red and blue */
+    while (rival * 0x1E35A7BDU >> (32 - BITS) != place) {
+        rival += 1U;
+    }
+    for (uint32_t i = 0; i < SIDE * SIDE; ++i) {
+        const uint32_t n = noise(i);
+        const uint32_t coded = (i == 0U || n % 8U < 3U) ? 0U
+                               : (n % 8U < 5U)          ? rival
+                                                        : 0xFF000000U | (noise(n >> 8U & 511U) & 0xFFFFFFU);
+        const uint32_t green = coded >> 8U & 255U;
+        p[i * 4U] = (uint8_t)((coded >> 16U) + green);
+        p[i * 4U + 1U] = (uint8_t)green;
+        p[i * 4U + 2U] = (uint8_t)(coded + green);
+        p[i * 4U + 3U] = (uint8_t)(coded >> 24U);
+    }
+    for (int level = 0; level < 10; level += 3) {
+        write_and_compare(p, SIDE, SIDE, level, 0);
+    }
+}
+
 int main(void) {
     read_many_groups();
     uint8_t *p = malloc((size_t)WIDTH * HEIGHT * 4U);
@@ -142,6 +172,7 @@ int main(void) {
         write_and_compare(p, 90, 60, 6, 0);
         write_and_compare(p, 90, 60, 1, 0);
     }
+    read_empty_places(p);
     free(p);
     printf("large pictures, many groups and lost alpha: all as they should be\n");
     return 0;
