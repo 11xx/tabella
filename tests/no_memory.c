@@ -1,5 +1,6 @@
 /* no_memory: lets each request for memory fail in turn, while writing and while reading. Built with malloc, calloc and
  * realloc wrapped by the linker. */
+#include <errno.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,7 +20,9 @@ void *__wrap_calloc(size_t count, size_t size);
 void *__wrap_realloc(void *old, size_t size);
 
 static int fails(void) {
-    return atomic_load(&left) >= 0 && atomic_fetch_sub(&left, 1) == 0;
+    const int is_last = atomic_load(&left) >= 0 && atomic_fetch_sub(&left, 1) == 0;
+    errno = is_last ? ENOMEM : errno; /* which the C library itself looks at */
+    return is_last;
 }
 
 void *__wrap_malloc(size_t size) {
