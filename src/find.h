@@ -20,38 +20,36 @@ typedef struct tab_search {
     const tab_prices *prices;
 } tab_search;
 
-struct tab_node;
-
 /* What is remembered of the pixels before some others: where keys were seen last, and recent colours. */
 typedef struct tab_memory {
-    uint32_t (*recent)[4]; /* 1 << slot_bits for short keys, and as many for long ones */
-    uint32_t slot_bits;
-    uint32_t end; /* all before is in */
-    uint32_t cache[1 << TAB_CACHE_BITS];
-    struct tab_node *nodes; /* room for searching */
+    uint32_t (*recent)[4]; /* half of them for short keys, half for long ones */
+    uint32_t *cache;
 } tab_memory;
 
-/* Memory that is empty, for a picture of so many pixels. False without memory; it is to be closed in any case. */
-bool tab_memory_open(tab_memory *m, uint32_t size);
-void tab_memory_close(tab_memory *m);
+/* Opens count empty memories for a picture of so many pixels. The first one has the room of all. False without room. */
+bool tab_memories_open(tab_memory *m, uint32_t count, uint32_t size);
+void tab_memories_close(tab_memory *m);
+
+/* Puts pixels into an empty memory, but instead of colours the cache gets 1 and the pixels that they are of. */
+void tab_memory_trace(const tab_search *s, const tab_memory *m, uint32_t from, uint32_t to);
+
+/*
+ * Adds to each memory but the first what the one before it has, where each was filled by tab_memory_trace with the
+ * pixels behind those of the one before. This is one of some parts of that work, which threads can do at one time.
+ */
+void tab_memories_join(const tab_search *s, const tab_memory *m, uint32_t count, uint32_t part, uint32_t parts);
+
+/* Gives the cache its colours after that. */
+void tab_memory_begin(const tab_search *s, const tab_memory *m);
+
+/* Room that a search works in, for free, or null. */
+struct tab_node *tab_nodes_open(void);
 
 /*
  * Finds the cheapest tokens for the pixels from from up to to, about, and returns how many. Memory has to hold all that
  * is before, and holds these pixels as well then. out has room for one token for each pixel.
  */
-uint32_t tab_find(const tab_search *s, tab_memory *m, uint32_t from, uint32_t to, tab_token *out);
-
-/* What some pixels alone leave in a memory, so that several threads can prepare one. */
-typedef struct tab_trace {
-    uint32_t (*recent)[4];
-    uint32_t *last; /* for each place in the cache 1 and the pixel that was put there last, or 0 */
-} tab_trace;
-
-/* Fills in a trace, whose arrays are full of zeros. recent has as many slots as that of a memory for this picture. */
-void tab_trace_pixels(const tab_search *s, tab_trace t, uint32_t from, uint32_t to);
-uint32_t tab_slot_bits(uint32_t size);
-
-/* Makes the memory of all pixels before end from the traces of the count parts that they consist of. */
-void tab_memory_join(const tab_search *s, tab_memory *m, const tab_trace *traces, uint32_t count, uint32_t end);
+uint32_t tab_find(const tab_search *s, const tab_memory *m, struct tab_node *nodes, uint32_t from, uint32_t to,
+                  tab_token *out);
 
 #endif
