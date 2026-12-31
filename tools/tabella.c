@@ -1,4 +1,7 @@
-/* Turns PNG pictures into lossless WebP and back. pagella, which reads and writes the PNG side, is for this tool alone. */
+/*
+ * Turns PNG pictures into lossless WebP, and all WebP files into PNG. pagella, which reads and writes the PNG side, is
+ * for this tool alone.
+ */
 #include <stdlib.h>
 #include <string.h>
 

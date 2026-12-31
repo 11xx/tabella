@@ -331,6 +331,47 @@ def check_hint(place):
     )
 
 
+def their_pixels(path, place):
+    subprocess.run(["dwebp", "-quiet", path, "-pam", "-o", place / "theirs"], check=True)
+    theirs = (place / "theirs").read_bytes()[-WIDTH * HEIGHT * 4 :]
+    return [tuple(theirs[i : i + 4]) for i in range(0, len(theirs), 4)]
+
+
+def check_lossy(place):
+    """Lossy files of libwebp's programs become PNG files with the pixels that libwebp shows."""
+    if not all(shutil.which(program) for program in ("cwebp", "dwebp", "img2webp", "webpmux")):
+        return
+    there, back = place / "there.webp", place / "back.png"
+    clear = bytes((i // 4 // 9 * 7 + i % 4 * 40) % 256 for i in range(WIDTH * HEIGHT * 4))
+    for name, form in (("opaque", {}), ("clear", {"kind": 6, "pixels": clear})):
+        source = png(place / f"{name}.png", **form)
+        subprocess.run(["cwebp", "-quiet", "-q", "60", source, "-o", there], check=True)
+        kinds = {k for k, _ in webp_parts(there)}
+        expect(f"{name} is lossy", b"VP8 " in kinds and (b"ALPH" in kinds) == (name == "clear"))
+        code, told, _ = run("-f", "-o", back, there)
+        expect(f"lossy and {name} becomes PNG", code == 0 and b"without" not in told)
+        expect("with the pixels of libwebp", pixels_of(back) == their_pixels(there, place))
+    made = subprocess.run(
+        ["img2webp", "-lossy", "-q", "60", "-loop", "3", "-d", "100", place / "opaque.png"]
+        + ["-d", "250", place / "clear.png", "-o", there],
+        capture_output=True,
+        check=False,
+    )
+    expect("img2webp makes an animation", made.returncode == 0)
+    code, told, _ = run("-f", "-o", back, there)
+    parts = parts_of(back)
+    times = [struct.unpack(">HH", d[20:24]) for k, d in parts if k == b"fcTL"]
+    expect("a lossy animation becomes PNG", code == 0 and b"VP8" not in told and b"ANMF" not in told)
+    expect(
+        "with its times and loops",
+        [a * 1000 // b for a, b in times] == [100, 250] and dict(parts)[b"acTL"] == struct.pack(">II", 2, 3),
+    )
+    subprocess.run(
+        ["webpmux", "-get", "frame", "1", there, "-o", place / "first.webp"], check=True, capture_output=True
+    )
+    expect("and its first picture", pixels_of(back) == their_pixels(place / "first.webp", place))
+
+
 def check_colours(place):
     def points(first):
         return b"cHRM", struct.pack(">8I", first, 32900, 64000, 33000, 30000, 60000, 15000, 6000)
@@ -518,6 +559,7 @@ for check in (
     check_profiles,
     check_moving,
     check_hint,
+    check_lossy,
     check_colours,
     check_refused,
     check_places,

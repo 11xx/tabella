@@ -228,7 +228,7 @@ static void take_exif(const tabella_extras *said, pagella_extras *out) {
 
 const char *extras_for_png(const buffer *webp, const tabella_extras *said, bool any_colours, pagella_extras *out,
                            losses *lost) {
-    static const char *const picture[] = {"VP8X", "VP8L", "ANIM", "ANMF", NULL};
+    static const char *const picture[] = {"VP8X", "VP8L", "VP8 ", "ALPH", "ANIM", "ANMF", NULL};
     *out = (pagella_extras){0};
     take_exif(said, out);
     if (said->xmp_size != 0U && memchr(said->xmp, 0, said->xmp_size) == NULL) {
