@@ -17,14 +17,18 @@
 extern "C" {
 #endif
 
-/* The longest side that the format allows. */
-#define TABELLA_MOST_SIDE 16383
+/*
+ * The longest sides. Lossless pictures in files of others can be one pixel longer than what this library writes, so take
+ * the size of memory for reading from tabella_read_info.
+ */
+#define TABELLA_MOST_SIDE_WRITTEN 16383
+#define TABELLA_MOST_SIDE_READ 16384
 
 typedef enum tabella_status {
     TABELLA_OK = 0,
     TABELLA_NO_MEMORY,
     TABELLA_BAD_ARGUMENT,
-    TABELLA_TOO_LARGE, /* more than the format or a limit of the caller allows */
+    TABELLA_TOO_LARGE, /* more than the format, this library or a limit of memory allows */
     TABELLA_NOT_WEBP,
     TABELLA_CUT_OFF, /* the file ends too early */
     TABELLA_DAMAGED, /* the file breaks the rules of the format */
@@ -86,7 +90,7 @@ typedef struct tabella_info {
     bool has_alpha; /* as the file says; it may still be 255 everywhere */
     bool is_lossy; /* the pixels, or those of any frame, are only close to what the file was made from */
     bool has_profile; /* the file holds an ICC profile, which says what the colours mean */
-    bool can_read; /* false for an animation larger than this library reads */
+    bool can_read; /* false for an animation with a side above TABELLA_MOST_SIDE_READ, which is TABELLA_TOO_LARGE */
     bool is_animation;
     uint32_t frames; /* 1 for a still picture */
     uint32_t loops; /* how often players should show an animation, or 0 for no end */

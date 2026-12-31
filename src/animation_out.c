@@ -65,7 +65,7 @@ tabella_status tabella_animation_writer_open(const tabella_animation *animation,
         animation->loops > TABELLA_MOST_LOOPS || (options != NULL && !tab_extras_are_sound(options->extras))) {
         return TABELLA_BAD_ARGUMENT;
     }
-    if (animation->width > TABELLA_MOST_SIDE || animation->height > TABELLA_MOST_SIDE) {
+    if (animation->width > TABELLA_MOST_SIDE_WRITTEN || animation->height > TABELLA_MOST_SIDE_WRITTEN) {
         return TABELLA_TOO_LARGE;
     }
     tabella_animation_writer *w = calloc(1, sizeof *w);

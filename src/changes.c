@@ -6,7 +6,7 @@
 
 enum {
     BAND = 16, /* rows that a thread takes at a time */
-    MOST_BANDS = (TABELLA_MOST_SIDE + BAND - 1) / BAND,
+    MOST_BANDS = (TABELLA_MOST_SIDE_WRITTEN + BAND - 1) / BAND,
 };
 
 typedef struct extent {

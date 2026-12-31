@@ -36,7 +36,7 @@ static void write_calls(void) {
     p.layout = (tabella_layout)99;
     CHECK(tabella_write(&p, NULL, &file, &size) == TABELLA_BAD_ARGUMENT);
     p = good;
-    p.height = TABELLA_MOST_SIDE + 1;
+    p.height = TABELLA_MOST_SIDE_WRITTEN + 1;
     CHECK(tabella_write(&p, NULL, &file, &size) == TABELLA_TOO_LARGE);
     const tabella_extras bad = {.exif_size = 3};
     CHECK(tabella_write(&good, &(tabella_options){.extras = &bad}, &file, &size) == TABELLA_BAD_ARGUMENT);
@@ -70,13 +70,37 @@ static void read_calls(void) {
     tabella_free(NULL);
 }
 
+/* A picture of one pixel whose header is changed to the widest that the format has. Its codes take no bits. */
+static void widest_calls(void) {
+    tabella_picture picture = {.pixels = pixels, .stride = 4, .width = 1, .height = 1, .layout = TABELLA_RGBA};
+    uint8_t *file = NULL;
+    size_t size = 0;
+    CHECK(tabella_write(&picture, NULL, &file, &size) == TABELLA_OK);
+    file[21] = 0xFF;
+    file[22] |= 0x3F;
+    tabella_info info;
+    CHECK(tabella_read_info(file, size, &info) == TABELLA_OK);
+    CHECK(info.width == TABELLA_MOST_SIDE_READ && info.height == 1U && info.can_read);
+    static uint8_t row[TABELLA_MOST_SIDE_READ * 4];
+    CHECK(tabella_read(file, size, NULL, TABELLA_RGBA, row, sizeof row) == TABELLA_OK);
+    CHECK(memcmp(row, row + 4, sizeof row - 4U) == 0 && memcmp(row, pixels, 4) == 0);
+    tabella_free(file);
+    file = NULL;
+    picture = (tabella_picture){.pixels = row, .stride = sizeof row, .width = info.width, .height = 1};
+    picture.layout = TABELLA_RGBA;
+    CHECK(tabella_write(&picture, NULL, &file, &size) == TABELLA_TOO_LARGE && file == NULL);
+    picture.width = TABELLA_MOST_SIDE_WRITTEN;
+    CHECK(tabella_write(&picture, NULL, &file, &size) == TABELLA_OK);
+    tabella_free(file);
+}
+
 static void animation_calls(void) {
     const tabella_picture good = {
         .pixels = pixels, .stride = (size_t)WIDTH * 4U, .width = WIDTH, .height = HEIGHT, .layout = TABELLA_RGBA};
     tabella_animation a = {.width = WIDTH, .height = 0};
     tabella_animation_writer *w = NULL;
     CHECK(tabella_animation_writer_open(&a, NULL, &w) == TABELLA_BAD_ARGUMENT);
-    a.height = TABELLA_MOST_SIDE + 1;
+    a.height = TABELLA_MOST_SIDE_WRITTEN + 1;
     CHECK(tabella_animation_writer_open(&a, NULL, &w) == TABELLA_TOO_LARGE);
     a.height = HEIGHT;
     a.loops = TABELLA_MOST_LOOPS + 1;
@@ -142,6 +166,7 @@ int main(void) {
     }
     write_calls();
     read_calls();
+    widest_calls();
     animation_calls();
     lossy_calls();
     puts("calls answer as they should");

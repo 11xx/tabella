@@ -19,7 +19,7 @@ enum {
 typedef struct taking {
     const tabella_picture *from;
     uint32_t *to;
-    uint32_t alphas[(TABELLA_MOST_SIDE + BAND - 1) / BAND]; /* of each band, all of them with and */
+    uint32_t alphas[(TABELLA_MOST_SIDE_WRITTEN + BAND - 1) / BAND]; /* of each band, all of them with and */
 } taking;
 
 /* Both give the alphas of a row, joined with and, in the upper 8 bits. */
@@ -149,7 +149,7 @@ tabella_status tab_picture_check(const tabella_picture *p) {
     if (p == NULL || p->pixels == NULL || p->width == 0U || p->height == 0U || (unsigned)p->layout > TABELLA_BGR) {
         return TABELLA_BAD_ARGUMENT;
     }
-    if (p->width > TABELLA_MOST_SIDE || p->height > TABELLA_MOST_SIDE) {
+    if (p->width > TABELLA_MOST_SIDE_WRITTEN || p->height > TABELLA_MOST_SIDE_WRITTEN) {
         return TABELLA_TOO_LARGE;
     }
     const uint32_t bytes = (p->layout == TABELLA_RGB || p->layout == TABELLA_BGR) ? 3U : 4U;

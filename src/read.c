@@ -9,13 +9,12 @@
 
 enum {
     HEADER = 5, /* bytes at the start of the pixels' chunk */
-    MOST_SIDE = TABELLA_MOST_SIDE + 1, /* readers can go one further than writers */
 };
 
 #define USUAL_MEMORY (UINT64_C(256) << 20U)
 
 bool tab_canvas_is_usual(const tab_container *c) {
-    return c->width <= MOST_SIDE && c->height <= MOST_SIDE;
+    return c->width <= TABELLA_MOST_SIDE_READ && c->height <= TABELLA_MOST_SIDE_READ;
 }
 
 /* Fills in what an animation says about its frames, as far as the file goes. */
@@ -354,7 +353,7 @@ tabella_status tabella_read_new(const uint8_t *file, size_t size, const tabella_
     if (status != TABELLA_OK) {
         return status;
     }
-    if (found.width > MOST_SIDE || found.height > MOST_SIDE) {
+    if (found.width > TABELLA_MOST_SIDE_READ || found.height > TABELLA_MOST_SIDE_READ) {
         return TABELLA_TOO_LARGE;
     }
     const size_t stride = (size_t)found.width * t.bytes;
@@ -387,7 +386,7 @@ const char *tabella_status_text(tabella_status status) {
     case TABELLA_BAD_ARGUMENT:
         return "an argument makes no sense";
     case TABELLA_TOO_LARGE:
-        return "it is larger than the format or a limit allows";
+        return "it is larger than the format, the library or a limit of memory allows";
     case TABELLA_NOT_WEBP:
         return "this is not a WebP file";
     case TABELLA_CUT_OFF:
