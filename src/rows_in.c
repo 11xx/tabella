@@ -1,5 +1,6 @@
 #include "rows_in.h"
 
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -46,6 +47,7 @@ typedef struct whole {
     uint8_t *out;
     size_t size; /* bytes */
     tab_result result;
+    atomic_bool is_read; /* or broken, and needs no more memory */
 } whole;
 
 static tab_result read_whole(whole *w) {
@@ -60,6 +62,10 @@ static void whole_task(void *context, uint32_t worker, uint32_t index) {
     (void)worker;
     if (index == 0U) {
         w->result = read_whole(w);
+        atomic_store_explicit(&w->is_read, true, memory_order_relaxed);
+        return;
+    }
+    if (atomic_load_explicit(&w->is_read, memory_order_relaxed)) {
         return;
     }
     const size_t from = (size_t)index * TAB_FRESH_STEP;

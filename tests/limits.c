@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <webp/decode.h>
 #include <webp/encode.h>
 
@@ -125,6 +126,23 @@ static void read_many_groups(void) {
     tabella_free(back);
 }
 
+/* A file that says it is large and ends with its first pixel. Its end has to be noticed before all pixels are read. */
+static void read_early_end(void) {
+    static bits b;
+    memset(&b, 0, sizeof b);
+    begin_file(&b, 8192);
+    put(&b, 0, 3); /* nothing was changed, and there is neither a cache nor a group for each tile */
+    put(&b, 7U | 1U << 3U | 2U << 11U, 19); /* green is 1 or 2 */
+    for (int i = 0; i < 4; ++i) {
+        put(&b, 5U | 7U << 3U, 11);
+    }
+    const uint32_t size = end_file(&b);
+    uint8_t *back = NULL;
+    const clock_t start = clock();
+    CHECK(tabella_read_new(b.bytes, size, NULL, TABELLA_RGB, &back, NULL) == TABELLA_DAMAGED);
+    CHECK(clock() - start < CLOCKS_PER_SEC / 4);
+}
+
 /* A code for green in which 0, 1, two short copies and the four places of a small cache take three bits each. */
 static void put_greens(bits *b) {
     enum {
@@ -184,6 +202,7 @@ static void read_empty_places(uint32_t seed) {
 
 int main(void) {
     read_many_groups();
+    read_early_end();
     uint8_t *p = malloc((size_t)WIDTH * HEIGHT * 4U);
     CHECK(p != NULL);
     for (uint32_t i = 0; i < WIDTH * HEIGHT; ++i) { /* slopes on the left, and on the right noise that comes again */

@@ -105,6 +105,10 @@ static TAB_INLINE void copy_pixels(uint8_t *to, uint32_t distance, uint32_t coun
     memcpy(to, from, left);
 }
 
+enum {
+    MOST_UNCHECKED = 1 << 16, /* pixels that are read before a look whether the stream is over */
+};
+
 typedef struct place {
     uint32_t x, y;
 } place;
@@ -126,10 +130,10 @@ static TAB_INLINE const tab_group *group_at(const tab_stream *s, place p) {
     return &s->groups.at[s->tiles[(size_t)(p.y >> s->tile_bits) * across + (p.x >> s->tile_bits)]];
 }
 
-/* How many pixels follow with the same group for sure. */
+/* How many pixels follow with the same group for sure, or fewer, as a stream may end long before its pixels do. */
 static TAB_INLINE uint32_t stay_at(const tab_stream *s, place p) {
     if (s->tiles == NULL) {
-        return UINT32_MAX;
+        return MOST_UNCHECKED;
     }
     const uint32_t tile = 1U << s->tile_bits;
     const uint32_t in_tile = tile - (p.x & (tile - 1U));
