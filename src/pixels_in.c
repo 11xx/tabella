@@ -343,8 +343,11 @@ static TAB_INLINE tab_result read_pixels(tab_in *stream, const tab_stream *s, co
                     }
                 } else {
                     stored = cache[symbol - TAB_KEPT_CACHED];
-                    if (stored < least) { /* a place that is still empty stands for a pixel without alpha */
-                        return TAB_UNFIT;
+                    if (stored == 0U) { /* maybe a place that is still empty, which stands for black without alpha */
+                        if (least != 0U) {
+                            return TAB_UNFIT;
+                        }
+                        cache[0] = 0; /* where that black belongs */
                     }
                 }
                 memcpy(to, &stored, (is.bytes == 4U || end - to >= 4) ? 4 : 3);

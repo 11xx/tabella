@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <webp/decode.h>
 #include <webp/encode.h>
 
 #include "check.h"
@@ -74,6 +75,22 @@ static void put(bits *b, uint32_t value, uint32_t count) {
     }
 }
 
+static void begin_file(bits *b, uint32_t side) {
+    memcpy(b->bytes, "RIFF\0\0\0\0WEBPVP8L", 16);
+    b->count = 20U * 8U;
+    put(b, 0x2F, 8);
+    put(b, (side - 1U) | (side - 1U) << 14U, 32);
+}
+
+static uint32_t end_file(bits *b) {
+    const uint32_t size = (b->count + 15U) / 16U * 2U;
+    b->bytes[4] = (uint8_t)(size - 8U);
+    b->bytes[5] = (uint8_t)((size - 8U) >> 8U);
+    b->bytes[16] = (uint8_t)(size - 20U);
+    b->bytes[17] = (uint8_t)((size - 20U) >> 8U);
+    return size;
+}
+
 /* Five codes with one symbol each, so that a pixel takes no bits. */
 static void put_group(bits *b, uint32_t red, uint32_t green, uint32_t blue, uint32_t alpha) {
     const uint32_t symbols[] = {green, red, blue, alpha};
@@ -90,10 +107,7 @@ static void read_many_groups(void) {
         SIDE = 13,
     };
     static bits b;
-    memcpy(b.bytes, "RIFF\0\0\0\0WEBPVP8L", 16);
-    b.count = 20U * 8U;
-    put(&b, 0x2F, 8);
-    put(&b, (SIDE - 1U) | (SIDE - 1U) << 14U, 32);
+    begin_file(&b, SIDE);
     put(&b, 0, 2); /* nothing was changed, and there is no cache */
     put(&b, 1U | 2U << 1U, 4); /* tiles of 16 pixels, whose groups follow */
     put(&b, 0, 1);
@@ -101,11 +115,7 @@ static void read_many_groups(void) {
     for (uint32_t g = 0; g < GROUPS; ++g) {
         put_group(&b, g & 255U, 17, 34, 255);
     }
-    const uint32_t size = (b.count + 15U) / 16U * 2U;
-    b.bytes[4] = (uint8_t)(size - 8U);
-    b.bytes[5] = (uint8_t)((size - 8U) >> 8U);
-    b.bytes[16] = (uint8_t)(size - 20U);
-    b.bytes[17] = (uint8_t)((size - 20U) >> 8U);
+    const uint32_t size = end_file(&b);
     const tabella_options options = {.memory = 1 << 16};
     uint8_t *back = NULL;
     CHECK(tabella_read_new(b.bytes, size, &options, TABELLA_RGB, &back, NULL) == TABELLA_OK);
@@ -115,34 +125,61 @@ static void read_many_groups(void) {
     tabella_free(back);
 }
 
-/*
- * A cache that nothing was put into holds black without alpha, so files need no code for such an alpha. Here one other
- * colour has the place in the cache that opaque black has, and is lost if one is taken for the other.
- */
-static void read_empty_places(uint8_t *p) {
+/* A code for green in which 0, 1, two short copies and the four places of a small cache take three bits each. */
+static void put_greens(bits *b) {
     enum {
-        BITS = 10, /* of the cache that both libraries use for such pictures */
-        SIDE = 64,
+        ZERO = 1, /* the bits for a symbol that is not used, for one of three bits, and for a run without any */
+        THREE = 3,
+        RUN = 0,
     };
-    const uint32_t place = 0xFF000000U * 0x1E35A7BDU >> (32 - BITS);
-    uint32_t rival = 0xFF000001U; /* as it is coded: green was taken from red and blue */
-    while (rival * 0x1E35A7BDU >> (32 - BITS) != place) {
-        rival += 1U;
+    put(b, 2U << 1U, 5); /* a full code, whose lengths are given for 17, 18, 0, 1, 2 and 3 */
+    put(b, 1U << 3U | 2U << 6U | 2U << 15U, 18);
+    put(b, 0, 1);
+    put(b, THREE | THREE << 2U, 4);
+    put(b, RUN | (138U - 11U) << 1U, 8);
+    put(b, RUN | (116U - 11U) << 1U, 8);
+    put(b, THREE | THREE << 2U, 4);
+    put(b, RUN | (21U - 11U) << 1U, 8);
+    put(b, ZERO, 2);
+    put(b, 255, 8);
+}
+
+/*
+ * A place of the cache that nothing was put into holds black without alpha, and reading it puts that black into the
+ * cache as well. Encoders make no such files, so these are made by hand, and libwebp says what is in them.
+ */
+static void read_empty_places(uint32_t seed) {
+    enum {
+        SIDE = 40,
+        LEFT = 1, /* the symbol for the distance to the pixel before */
+    };
+    static bits b;
+    memset(&b, 0, sizeof b);
+    begin_file(&b, SIDE);
+    put(&b, 0, 1);
+    put(&b, 1U | 2U << 1U, 5); /* a cache of four places */
+    put(&b, 0, 1);
+    put_greens(&b);
+    put(&b, 7U | 0U << 3U | 9U << 11U, 19); /* red is 0 or 9, blue 0 or 200, and alpha always 255 */
+    put(&b, 7U | 0U << 3U | 200U << 11U, 19);
+    put(&b, 5U | 255U << 3U, 11);
+    put(&b, 5U | LEFT << 3U, 11);
+    for (uint32_t i = 0; i < SIDE * SIDE;) {
+        const uint32_t n = noise(seed + i);
+        const uint32_t kind = (i == 0U || i + 2U > SIDE * SIDE) ? n % 2U : n % 8U;
+        put(&b, kind >> 2U | (kind & 2U) | (kind & 1U) << 2U, 3); /* codes begin with their highest bit */
+        if (kind < 2U) {
+            put(&b, n >> 8U, 2);
+        }
+        i += (kind == 3U) ? 2U : 1U;
     }
-    for (uint32_t i = 0; i < SIDE * SIDE; ++i) {
-        const uint32_t n = noise(i);
-        const uint32_t coded = (i == 0U || n % 8U < 3U) ? 0U
-                               : (n % 8U < 5U)          ? rival
-                                                        : 0xFF000000U | (noise(n >> 8U & 511U) & 0xFFFFFFU);
-        const uint32_t green = coded >> 8U & 255U;
-        p[i * 4U] = (uint8_t)((coded >> 16U) + green);
-        p[i * 4U + 1U] = (uint8_t)green;
-        p[i * 4U + 2U] = (uint8_t)(coded + green);
-        p[i * 4U + 3U] = (uint8_t)(coded >> 24U);
-    }
-    for (int level = 0; level < 10; level += 3) {
-        write_and_compare(p, SIDE, SIDE, level, 0);
-    }
+    const uint32_t size = end_file(&b);
+    int width = 0;
+    int height = 0;
+    uint8_t *right = WebPDecodeRGBA(b.bytes, size, &width, &height);
+    CHECK(right != NULL && width == SIDE && height == SIDE);
+    compare(b.bytes, size, right, SIDE, SIDE, 0);
+    WebPFree(right);
 }
 
 int main(void) {
@@ -172,7 +209,9 @@ int main(void) {
         write_and_compare(p, 90, 60, 6, 0);
         write_and_compare(p, 90, 60, 1, 0);
     }
-    read_empty_places(p);
+    for (uint32_t seed = 0; seed < 100U; ++seed) {
+        read_empty_places(seed * 5000U);
+    }
     free(p);
     printf("large pictures, many groups and lost alpha: all as they should be\n");
     return 0;
