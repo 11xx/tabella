@@ -24,7 +24,11 @@ A frame of a WebP animation is a picture of its own that covers a rectangle of t
 
 ## Reading
 
-The bits of a WebP file have to be read in order, so one thread does it. (`pixels_in.c`)
+`container.c` finds the parts of a file, and no other part of the library looks at chunks. `player.c` lays the frames of an animation over each other on a canvas of its own and copies what changed to the caller. Where the format does not say how to round, it does as libwebp.
+
+### Lossless pictures
+
+The bits have to be read in order, so one thread does it. (`pixels_in.c`)
 
 - When each pixel can be restored by itself, it is stored for good at once, in the order of colours that the caller wants. Copies are made among finished pixels. (`rows_in.c`)
 - Each group of tiles has its own codes, and a row of tiles visits many groups. The tables of a group look at 7 to 9 bits and take 4 KB in all, so that they stay in the nearest cache. Longer codes go on in another table. (`codes_in.c`)
@@ -34,7 +38,17 @@ The bits of a WebP file have to be read in order, so one thread does it. (`pixel
 
 A second thread helps in two ways. It restores rows while the first one reads those that follow. Where nothing has to be restored, it asks the system for the memory of pixels that are yet to come, which in a new process takes longer than to read them. (`fresh.c`)
 
-`container.c` finds the parts of a file, and no other part of the library looks at chunks. `player.c` lays the frames of an animation over each other on a canvas of its own and copies what changed to the caller. Where the format does not say how to round, it does as libwebp.
+### Lossy pictures
+
+A lossy picture is a VP8 key frame: blocks of 16 by 16 pixels, each guessed from its neighbours and corrected by coefficients, then smoothed along the edges. RFC 6386 says to the bit what comes out. How chroma is spread over the pixels and turned into colours is left open there, and done so that all pixels are those of libwebp.
+
+1. **Modes and tokens.** The first stream of bits says how each block is guessed, one to eight others hold the coefficients. Every step waits for the one before, so this takes most of the time, and the way from step to step is kept short. (`lossy_bits.h`, `lossy_head.c`, `lossy_tokens.c`)
+2. **Blocks.** Each one is put together in a small square of memory, with the pixels around it as they were before smoothing. For small blocks, all means of two or three neighbours are made at once, and a table picks from them for each mode. (`lossy_predict.c`)
+3. **Edges.** A finished block goes into its row, and its edges are smoothed at once. Luma and chroma go through one vector side by side. (`lossy_edges.c`)
+4. **Colours.** The lines that nothing changes any more go straight into the memory of the caller. (`lossy_colours.c`)
+5. **Alpha** has a chunk of its own, either plain or as the green of a lossless picture. It is read only for layouts that have it. (`lossy_alpha.c`)
+
+One thread holds two rows of blocks at a time, several hold two more than there are threads. Each takes the next row, reads its tokens as soon as those before them in the same stream are read, and then rebuilds blocks two behind the row above. Most writers make one stream of tokens, which leaves work for two or three threads. (`lossy_read.c`)
 
 ## Checks
 
@@ -42,7 +56,8 @@ A second thread helps in two ways. It restores rows while the first one reads th
 
 - writes random pictures, reads them with libwebp and by itself, and reads what libwebp writes of them, in all layouts;
 - lays out files from random chunks and finds the same parts as libwebp's demuxer;
-- plays random animations that libwebp joined, and has libwebp play those that it wrote, with the same pixels each time;
+- reads lossy files of libwebp's writer with random settings, and random streams that use all that the format has, with one thread and with several, and compares with what libwebp reads;
+- plays random animations that libwebp joined from lossless and lossy frames, and has libwebp play those that it wrote, with the same pixels each time;
 - writes with one thread and with several, and compares the files;
 - reads files that were broken in many ways, with nothing behind the memory that it may touch;
 - lets each request for memory fail in turn.

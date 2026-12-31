@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <webp/encode.h>
 
 #include "check.h"
 #include "tabella.h"
@@ -108,6 +109,40 @@ static void check_animation(void) {
     printf("animation: %d requests\n", n);
 }
 
+/* A lossy file with alpha, which takes memory of both ways to read. */
+static void read_lossy(const uint8_t *rgb) {
+    uint8_t *rgba = __real_malloc(WIDTH * HEIGHT * 4);
+    CHECK(rgba != NULL);
+    for (uint32_t i = 0; i < WIDTH * HEIGHT; ++i) {
+        memcpy(rgba + i * 4U, rgb + i * 3U, 3);
+        rgba[i * 4U + 3U] = (uint8_t)(i % WIDTH / 5U);
+    }
+    uint8_t *file = NULL;
+    const size_t size = WebPEncodeRGBA(rgba, WIDTH, HEIGHT, WIDTH * 4, 70, &file);
+    uint8_t *whole = NULL;
+    CHECK(size != 0U && tabella_read_new(file, size, NULL, TABELLA_RGBA, &whole, NULL) == TABELLA_OK);
+    for (uint32_t threads = 1; threads <= 4U; threads += 3U) {
+        const tabella_options options = {.threads = threads};
+        int n = 0;
+        for (;; ++n) {
+            uint8_t *back = NULL;
+            atomic_store(&left, n);
+            const tabella_status status = tabella_read_new(file, size, &options, TABELLA_RGBA, &back, NULL);
+            const int is_over = atomic_load(&left) >= 0;
+            atomic_store(&left, -1);
+            CHECK(status == TABELLA_OK ? memcmp(back, whole, WIDTH * HEIGHT * 4) == 0 : status == TABELLA_NO_MEMORY);
+            tabella_free(back);
+            if (is_over) {
+                break;
+            }
+        }
+        printf("reading a lossy file, %u threads: %d requests\n", threads, n);
+    }
+    tabella_free(whole);
+    WebPFree(file);
+    free(rgba);
+}
+
 int main(void) {
     check_extras();
     check_animation();
@@ -166,6 +201,8 @@ int main(void) {
         printf("reading: %d requests\n", n);
         tabella_free(file);
     }
+    atomic_store(&left, -1);
+    read_lossy(p);
     free(p);
     return 0;
 }

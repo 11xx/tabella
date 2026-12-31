@@ -63,12 +63,12 @@ static void read_once(const uint8_t *file, size_t size, size_t memory) {
     tabella_info info;
     const tabella_status status = tabella_read_info(exact, size, &info);
     if (status == TABELLA_OK && (uint64_t)info.width * info.height < 1U << 22U) {
-        const tabella_options options = {.memory = memory};
+        const tabella_options options = {.memory = memory, .threads = 1U + any(4)};
         const tabella_layout layout = (tabella_layout)any(6);
         uint8_t *pixels = NULL;
         const tabella_status read = tabella_read_new(exact, size, &options, layout, &pixels, NULL);
         CHECK((read == TABELLA_OK) == (pixels != NULL));
-        CHECK(info.can_read || info.is_animation || read == TABELLA_UNSUPPORTED);
+        CHECK(info.can_read || info.is_animation);
         tabella_free(pixels);
         play_once(exact, size, &info, layout, &options);
     }
@@ -129,6 +129,22 @@ static void break_animation(const uint8_t *p, uint32_t w, uint32_t h) {
     free(turned);
 }
 
+static void encode(const WebPConfig *config, bool is_lossless, const uint8_t *p, uint32_t w, uint32_t h) {
+    WebPPicture picture;
+    WebPMemoryWriter to;
+    CHECK(WebPValidateConfig(config) && WebPPictureInit(&picture));
+    picture.use_argb = is_lossless;
+    picture.width = (int)w;
+    picture.height = (int)h;
+    WebPMemoryWriterInit(&to);
+    picture.writer = WebPMemoryWrite;
+    picture.custom_ptr = &to;
+    CHECK(WebPPictureImportRGBA(&picture, p, (int)(w * 4U)) && WebPEncode(config, &picture));
+    break_file(to.mem, to.size);
+    WebPPictureFree(&picture);
+    WebPMemoryWriterClear(&to);
+}
+
 int main(int argc, char **argv) {
     const uint32_t first = argc > 1 ? (uint32_t)atoi(argv[1]) : 0;
     const uint32_t count = argc > 2 ? (uint32_t)atoi(argv[2]) : 500;
@@ -148,20 +164,16 @@ int main(int argc, char **argv) {
         tabella_free(file);
 
         WebPConfig config;
-        WebPPicture theirs;
-        WebPMemoryWriter to;
-        CHECK(WebPConfigInit(&config) && WebPConfigLosslessPreset(&config, (int)any(10)) && WebPPictureInit(&theirs));
+        CHECK(WebPConfigInit(&config) && WebPConfigLosslessPreset(&config, (int)any(10)));
         config.exact = 1;
-        theirs.use_argb = 1;
-        theirs.width = (int)w;
-        theirs.height = (int)h;
-        WebPMemoryWriterInit(&to);
-        theirs.writer = WebPMemoryWrite;
-        theirs.custom_ptr = &to;
-        CHECK(WebPPictureImportRGBA(&theirs, p, (int)(w * 4U)) && WebPEncode(&config, &theirs));
-        break_file(to.mem, to.size);
-        WebPPictureFree(&theirs);
-        WebPMemoryWriterClear(&to);
+        encode(&config, true, p, w, h);
+        CHECK(WebPConfigInit(&config));
+        config.quality = (float)any(101);
+        config.method = (int)any(3);
+        config.partitions = (int)any(4);
+        config.filter_type = (int)any(2);
+        config.alpha_compression = (int)any(2);
+        encode(&config, false, p, w, h);
         break_animation(p, w, h);
         free(p);
     }

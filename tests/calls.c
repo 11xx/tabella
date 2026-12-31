@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <webp/encode.h>
 
 #include "check.h"
 #include "tabella.h"
@@ -110,6 +111,29 @@ static void animation_calls(void) {
     tabella_free(file);
 }
 
+/* A lossy file of a chunk with alpha and one with the rest: what it says of itself, and each way to cut it off. */
+static void lossy_calls(void) {
+    uint8_t *file = NULL;
+    const size_t size = WebPEncodeRGBA(pixels, WIDTH, HEIGHT, WIDTH * 4, 60, &file);
+    CHECK(size != 0U);
+    tabella_info info;
+    CHECK(tabella_read_info(file, size, &info) == TABELLA_OK);
+    CHECK(info.width == WIDTH && info.height == HEIGHT && info.can_read && info.is_lossy && info.has_alpha);
+    static uint8_t back[sizeof pixels];
+    const size_t stride = (size_t)WIDTH * 4U;
+    CHECK(tabella_read(file, size, NULL, TABELLA_BGRA, back, stride - 1U) == TABELLA_BAD_ARGUMENT);
+    CHECK(tabella_read(file, size, NULL, TABELLA_BGRA, back, stride) == TABELLA_OK);
+    for (size_t cut = 0; cut < size; ++cut) {
+        CHECK(tabella_read(file, cut, NULL, TABELLA_BGRA, back, stride) == TABELLA_CUT_OFF);
+    }
+    for (size_t memory = 1; memory < 1U << 18U; memory = memory * 3U + 1U) {
+        const tabella_options options = {.memory = memory};
+        const tabella_status status = tabella_read(file, size, &options, TABELLA_BGRA, back, stride);
+        CHECK(status == TABELLA_TOO_LARGE || (status == TABELLA_OK && memory > 9999U));
+    }
+    WebPFree(file);
+}
+
 int main(void) {
     for (size_t i = 0; i < sizeof pixels; ++i) {
         pixels[i] = (uint8_t)((i % 7U != 0U) ? i / 40U : i * i / 9U);
@@ -117,6 +141,7 @@ int main(void) {
     write_calls();
     read_calls();
     animation_calls();
+    lossy_calls();
     puts("calls answer as they should");
     return 0;
 }

@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <webp/demux.h>
+#include <webp/encode.h>
 #include <webp/mux.h>
 
 #include "check.h"
@@ -32,9 +33,32 @@ static void draw(uint8_t *p, uint32_t pixels) {
     }
 }
 
+static WebPData make_lossy_frame(const uint8_t *pixels, uint32_t width, uint32_t height) {
+    WebPConfig config;
+    WebPPicture picture;
+    WebPMemoryWriter to;
+    CHECK(WebPConfigInit(&config) && WebPPictureInit(&picture));
+    config.quality = (float)any(101);
+    config.method = (int)any(3);
+    config.alpha_quality = (int)any(2) * 100;
+    config.alpha_compression = (int)any(2);
+    config.exact = 1;
+    picture.width = (int)width;
+    picture.height = (int)height;
+    WebPMemoryWriterInit(&to);
+    picture.writer = WebPMemoryWrite;
+    picture.custom_ptr = &to;
+    CHECK(WebPPictureImportRGBA(&picture, pixels, (int)(width * 4U)) && WebPEncode(&config, &picture));
+    WebPPictureFree(&picture);
+    return (WebPData){.bytes = to.mem, .size = to.size};
+}
+
 static WebPData make_frame(uint32_t width, uint32_t height) {
     static uint8_t pixels[SIDE * SIDE * 4];
     draw(pixels, width * height);
+    if (any(3) == 0U) {
+        return make_lossy_frame(pixels, width, height);
+    }
     const tabella_picture picture = {
         .pixels = pixels, .stride = (size_t)width * 4U, .width = width, .height = height, .layout = TABELLA_RGBA};
     uint8_t *file = NULL;

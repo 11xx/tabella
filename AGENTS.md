@@ -1,6 +1,6 @@
 # tabella
 
-Public-domain C11 library that writes and reads lossless WebP, with no dependencies beyond libc and threads.
+Public-domain C11 library that writes lossless WebP and reads lossless and lossy WebP, with no dependencies beyond libc and threads.
 
 ## Rules that are easy to miss
 

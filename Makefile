@@ -33,7 +33,7 @@ $(OUT)/tests/%: tests/%.c $(LIBRARY) Makefile
 
 $(OUT)/tests/no_memory: tests/no_memory.c $(LIBRARY) Makefile
 	@mkdir -p $(@D)
-	$(CC) $(FLAGS) $< $(LIBRARY) -o $@ -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc -lm
+	$(CC) $(FLAGS) $< $(LIBRARY) -o $@ -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc -lwebp -lm
 
 try: $(OUT)/tests/try $(OUT)/tests/time_read
 
@@ -42,10 +42,14 @@ FIRST ?= 0
 RANDOM_COUNT ?= 600
 DAMAGE_COUNT ?= 300
 CONTAINER_COUNT ?= 20000
-TESTS = random damage limits container extras play animate no_memory calls
+LOSSY_COUNT ?= 1700
+STREAM_COUNT ?= 1500
+TESTS = random lossy streams damage limits container extras play animate no_memory calls
 test: $(TESTS:%=$(OUT)/%.txt)
 $(OUT)/random.txt: RUN = $(FIRST) $(RANDOM_COUNT)
 $(OUT)/extras.txt $(OUT)/play.txt $(OUT)/animate.txt: RUN = $(FIRST) 1000
+$(OUT)/lossy.txt: RUN = $(FIRST) $(LOSSY_COUNT)
+$(OUT)/streams.txt: RUN = $(FIRST) $(STREAM_COUNT)
 $(OUT)/damage.txt: RUN = $(FIRST) $(DAMAGE_COUNT)
 $(OUT)/container.txt: RUN = $(FIRST) $(CONTAINER_COUNT)
 $(OUT)/%.txt: $(OUT)/tests/% always
@@ -63,19 +67,23 @@ check: check-strict check-sanitized check-plain check-threads check-header
 check-strict:
 	$(MAKE) --no-print-directory OUT=$(OUT)/strict WERROR=-Werror test
 check-sanitized:
-	$(MAKE) --no-print-directory OUT=$(OUT)/sanitized WERROR=-Werror CFLAGS='-O1 -g $(SANITIZERS)' test
+	$(MAKE) --no-print-directory OUT=$(OUT)/sanitized WERROR=-Werror \
+	    CFLAGS='-O1 -g -DTAB_THREAD_PIXELS=1000 $(SANITIZERS)' test
 check-plain:
 	$(MAKE) --no-print-directory OUT=$(OUT)/plain WERROR=-Werror CFLAGS='-O2 -DTAB_PLAIN' test
 check-threads:
-	$(MAKE) --no-print-directory OUT=$(OUT)/thread WERROR=-Werror CFLAGS='-O1 -g -fsanitize=thread' \
-	    RANDOM_COUNT=60 $(OUT)/thread/random.txt $(OUT)/thread/limits.txt $(OUT)/thread/animate.txt
+	$(MAKE) --no-print-directory OUT=$(OUT)/thread WERROR=-Werror \
+	    CFLAGS='-O1 -g -DTAB_THREAD_PIXELS=1000 -fsanitize=thread' \
+	    RANDOM_COUNT=60 LOSSY_COUNT=300 STREAM_COUNT=300 $(OUT)/thread/random.txt $(OUT)/thread/limits.txt \
+	    $(OUT)/thread/animate.txt $(OUT)/thread/lossy.txt $(OUT)/thread/streams.txt
 check-header:
 	$(CXX) -std=c++20 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c++ include/tabella.h
 
 # Lets clang's libFuzzer look for files that reach new code, for this many seconds.
 FUZZ_SECONDS ?= 600
-fuzz:
+fuzz: $(OUT)/tests/streams
 	@mkdir -p $(OUT)/fuzz/corpus
+	$(OUT)/tests/streams 0 100 $(OUT)/fuzz/corpus
 	clang -std=c11 -D_POSIX_C_SOURCE=200809L -O1 -g -Iinclude -Isrc -pthread -fsanitize=fuzzer $(SANITIZERS) \
 	    tests/fuzz_read.c $(wildcard src/*.c) -o $(OUT)/fuzz/fuzz_read
 	$(OUT)/fuzz/fuzz_read -max_len=20000 -timeout=20 -max_total_time=$(FUZZ_SECONDS) \

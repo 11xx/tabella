@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 /*
- * Writes and reads lossless WebP pictures and animations of 8 bits a channel.
+ * Writes lossless WebP pictures and animations of 8 bits a channel, and reads lossless and lossy ones.
  *
  * Unless a comment says otherwise, pointers are not null and are used only during the call that they are passed to. A
  * function that fails leaves its results as they were, all but the pixels of a picture that it was reading. There is no
@@ -28,7 +28,6 @@ typedef enum tabella_status {
     TABELLA_NOT_WEBP,
     TABELLA_CUT_OFF, /* the file ends too early */
     TABELLA_DAMAGED, /* the file breaks the rules of the format */
-    TABELLA_UNSUPPORTED, /* a sound file, as far as is known, that is lossy */
 } tabella_status;
 
 /* A short English sentence. */
@@ -67,7 +66,7 @@ typedef struct tabella_extras {
 
 /* Null takes the usual ones, which are those of a structure full of zeros. */
 typedef struct tabella_options {
-    uint32_t threads; /* at most this many, with the calling one; 0 chooses. The file does not depend on it. */
+    uint32_t threads; /* at most this many, with the calling one; 0 chooses. Files and pixels do not depend on it. */
     /* Most bytes that reading may take beside file and pixels. 0 stands for 256 MiB and 16 bytes for each pixel. */
     size_t memory;
     const tabella_extras *extras; /* for writing, or null */
@@ -82,8 +81,9 @@ typedef struct tabella_info {
     uint32_t width;
     uint32_t height;
     bool has_alpha; /* as the file says; it may still be 255 everywhere */
+    bool is_lossy; /* the pixels, or those of any frame, are only close to what the file was made from */
     bool has_profile; /* the file holds an ICC profile, which says what the colours mean */
-    bool can_read; /* false for a file with a lossy picture, or an animation larger than this library reads */
+    bool can_read; /* false for an animation larger than this library reads */
     bool is_animation;
     uint32_t frames; /* 1 for a still picture */
     uint32_t loops; /* how often players should show an animation, or 0 for no end */
@@ -95,7 +95,8 @@ tabella_status tabella_read_info(const uint8_t *file, size_t size, tabella_info 
 
 /*
  * Reads a picture, or the first of an animation, into the caller's memory with the size that tabella_read_info gives.
- * Alpha is left out of layouts without it. The pixels are exact, or undefined when reading fails.
+ * Alpha is left out of layouts without it. The pixels are exact, for lossy files those of libwebp. They are
+ * undefined when reading fails.
  */
 tabella_status tabella_read(const uint8_t *file, size_t size, const tabella_options *options, tabella_layout layout,
                             uint8_t *pixels, size_t stride);

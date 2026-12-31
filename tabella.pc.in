@@ -4,7 +4,7 @@ libdir=@LIBDIR@
 includedir=@INCLUDEDIR@
 
 Name: tabella
-Description: Writes and reads lossless WebP pictures quickly
+Description: Writes lossless WebP quickly, and reads lossless and lossy WebP
 Version: @VERSION@
 Libs: -L${libdir} -ltabella
 Libs.private: -pthread -lm

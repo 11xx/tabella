@@ -44,7 +44,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     uint8_t *b = NULL;
     const tabella_status first = tabella_read_new(data, size, &options, TABELLA_RGBA, &a, NULL);
     const tabella_status second = tabella_read_new(data, size, &options, TABELLA_BGR, &b, NULL);
-    CHECK(first == second);
+    /* Only a layout with alpha needs the alpha of a lossy file to be whole. */
+    CHECK(first == second || (info.is_lossy && info.has_alpha && second == TABELLA_OK));
     for (size_t i = 0; first == TABELLA_OK && i < (size_t)info.width * info.height; ++i) {
         CHECK(a[i * 4U] == b[i * 3U + 2U] && a[i * 4U + 1U] == b[i * 3U + 1U] && a[i * 4U + 2U] == b[i * 3U]);
     }

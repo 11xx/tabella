@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "lossy_read.h"
 #include "read.h"
 #include "rows_in.h"
 
@@ -28,7 +29,7 @@ static void look_at_frames(tab_container *c, tabella_info *info) {
     info->frames = 0;
     while (tab_container_next(c, &f) == TABELLA_OK && f.coded.pixels.at != NULL) {
         info->frames += 1U;
-        info->can_read = info->can_read && !f.coded.is_lossy;
+        info->is_lossy = info->is_lossy || f.coded.is_lossy;
     }
 }
 
@@ -46,7 +47,8 @@ tabella_status tabella_read_info(const uint8_t *file, size_t size, tabella_info 
         .height = c.height,
         .has_alpha = c.has_alpha,
         .has_profile = c.profile.size != 0U,
-        .can_read = !c.still.is_lossy && tab_canvas_is_usual(&c),
+        .is_lossy = c.still.is_lossy,
+        .can_read = tab_canvas_is_usual(&c),
         .frames = 1,
     };
     if (c.is_animation) {
@@ -257,15 +259,16 @@ tab_result tab_read_greens(const uint8_t *data, size_t size, uint32_t width, uin
 }
 
 tabella_status tab_read_coded(const tab_coded *c, const tabella_options *options, const tab_target *t) {
-    if (c->is_lossy) {
-        return TABELLA_UNSUPPORTED;
+    if (c->is_lossy && !c->is_whole) {
+        return TABELLA_CUT_OFF;
     }
     const uint64_t usual = USUAL_MEMORY + (uint64_t)c->width * c->height * 16U;
     const size_t limit = (options != NULL) ? options->memory : 0U;
     const size_t memory = (limit != 0U) ? limit : (usual < SIZE_MAX) ? (size_t)usual : SIZE_MAX;
     const uint32_t threads = (options != NULL) ? options->threads : 0U;
-    const tab_result result =
-        read_lossless(c->pixels.at + HEADER, c->pixels.size - HEADER, (threads != 0U) ? threads : 2U, memory, t);
+    const tab_result result = c->is_lossy ? tab_lossy_read(c, t, threads, memory)
+                                          : read_lossless(c->pixels.at + HEADER, c->pixels.size - HEADER,
+                                                          (threads != 0U) ? threads : 2U, memory, t);
     switch (result) {
     case TAB_FINE:
         return TABELLA_OK;
@@ -385,8 +388,6 @@ const char *tabella_status_text(tabella_status status) {
         return "the file ends too early";
     case TABELLA_DAMAGED:
         return "the file is damaged";
-    case TABELLA_UNSUPPORTED:
-        return "the file is lossy, which this library does not read";
     }
     return "unknown";
 }
