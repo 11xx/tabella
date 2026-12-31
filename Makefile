@@ -8,10 +8,15 @@ INCLUDEDIR ?= $(PREFIX)/include
 PKGCONFIGDIR ?= $(LIBDIR)/pkgconfig
 VERSION := $(shell cat VERSION)
 
-STRICT = -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wstrict-prototypes \
-         -Wmissing-prototypes -Wvla -Wundef -Wcast-qual -Wwrite-strings -Wformat=2 -Wimplicit-fallthrough
+# macOS hides the number of processors from programs that ask for POSIX alone.
+STRICT = -std=c11 -D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE -Wall -Wextra -Wpedantic -Wshadow -Wconversion \
+         -Wstrict-prototypes -Wmissing-prototypes -Wvla -Wundef -Wcast-qual -Wwrite-strings -Wformat=2 \
+         -Wimplicit-fallthrough
 # Compilers that join a product and a sum round once and not twice, and the files would depend on that.
-FLAGS = $(STRICT) $(CFLAGS) $(WERROR) -ffp-contract=off -Iinclude -Isrc -fvisibility=hidden -pthread -MMD -MP
+SAME_SUMS := -ffp-contract=off
+# The old arithmetic of 32-bit x86 processors rounds later than all others.
+SAME_SUMS += $(shell echo __i386__ | $(CC) $(CFLAGS) -E -P - 2>/dev/null | grep -q 1 && echo -msse2 -mfpmath=sse)
+FLAGS = $(STRICT) $(CFLAGS) $(WERROR) $(SAME_SUMS) -Iinclude -Isrc -fvisibility=hidden -pthread -MMD -MP
 SANITIZERS = -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 OBJECTS = $(patsubst src/%.c,$(OUT)/src/%.o,$(wildcard src/*.c))
 LIBRARY = $(OUT)/libtabella.a
@@ -37,6 +42,8 @@ $(OUT)/tests/no_memory: tests/no_memory.c $(LIBRARY) Makefile
 
 try: $(OUT)/tests/try $(OUT)/tests/time_read
 
+# RUNNER starts programs for another processor, such as qemu-aarch64 for CC=aarch64-linux-gnu-gcc.
+RUNNER ?=
 # Each test takes the number of its first case and how many follow. Another FIRST gives other cases.
 FIRST ?= 0
 RANDOM_COUNT ?= 600
@@ -53,7 +60,7 @@ $(OUT)/streams.txt: RUN = $(FIRST) $(STREAM_COUNT)
 $(OUT)/damage.txt: RUN = $(FIRST) $(DAMAGE_COUNT)
 $(OUT)/container.txt: RUN = $(FIRST) $(CONTAINER_COUNT)
 $(OUT)/%.txt: $(OUT)/tests/% always
-	@$< $(RUN) > $@.part || { cat $@.part; exit 1; }
+	@$(RUNNER) $< $(RUN) > $@.part || { cat $@.part; exit 1; }
 	@mv $@.part $@
 	@tail -n 1 $@
 

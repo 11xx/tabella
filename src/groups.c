@@ -1,10 +1,10 @@
 #include "groups.h"
 
-#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "cpu.h"
+#include "log2.h"
 
 #if TAB_X86
 #include <immintrin.h>
@@ -38,7 +38,7 @@ static void price(const uint32_t *sums, int16_t *cost) {
     totals[3] = totals[0];
     for (int part = 0; part < 5; ++part) {
         for (uint32_t k = bounds[part]; k < bounds[part + 1]; ++k) {
-            cost[k] = (int16_t)(64.0F * log2f(totals[part] / ((float)sums[k] + 0.3F)));
+            cost[k] = (int16_t)(64.0F * tab_log2(totals[part] / ((float)sums[k] + 0.3F)));
         }
     }
 }
@@ -234,7 +234,7 @@ uint32_t tab_groups_join(tab_pool *pool, tab_counts *c, uint32_t groups, uint32_
     joining j = {.c = c, .groups = groups, .greens = greens};
     uint32_t into[TAB_MOST_GROUPS];
     for (uint32_t i = 0; i < LOGS; ++i) {
-        j.logs.of[i] = log2f(1.0F + (float)i / (float)LOGS);
+        j.logs.of[i] = tab_log2(1.0F + (float)i / (float)LOGS);
     }
     for (uint32_t g = 0; g < groups; ++g) {
         into[g] = g;
