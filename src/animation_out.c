@@ -205,6 +205,7 @@ static void write_next(tabella_animation_writer *w) {
         write_frame(w, (tabella_rectangle){.width = width, .height = height}, w->next, width, false);
         w->since_full = 0;
     } else if (c.has_holes) {
+        tab_extended_say(&w->out, TAB_HAS_ALPHA); /* also where the holes are only what a cleared frame leaves */
         write_holes(w, c);
     } else {
         write_part(w, c);

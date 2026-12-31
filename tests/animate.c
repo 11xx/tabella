@@ -110,6 +110,17 @@ static uint8_t *write_film(const film *f, uint32_t threads, size_t *size) {
     return file;
 }
 
+static bool has_holes(const film *f) {
+    for (uint32_t i = 0; i < f->count; ++i) {
+        for (size_t k = 3; k < (size_t)f->width * f->height * 4U; k += 4U) {
+            if (f->pictures[i][k] != 255U) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 /* Compares what is shown with the pictures. Those that are alike may be one, or last for several frames. */
 static uint32_t compare(const film *f, const uint8_t *file, size_t size) {
     WebPAnimDecoderOptions options;
@@ -119,7 +130,7 @@ static uint32_t compare(const film *f, const uint8_t *file, size_t size) {
     CHECK(d != NULL);
     tabella_info info;
     CHECK(tabella_read_info(file, size, &info) == TABELLA_OK && info.can_read && info.is_animation);
-    CHECK(info.loops == f->count);
+    CHECK(info.loops == f->count && (info.has_alpha || !has_holes(f)));
     tabella_player *player = NULL;
     CHECK(tabella_player_open(file, size, NULL, TABELLA_RGBA, &player) == TABELLA_OK);
     const size_t bytes = (size_t)f->width * f->height * 4U;
@@ -151,11 +162,34 @@ static uint32_t compare(const film *f, const uint8_t *file, size_t size) {
     return frames;
 }
 
+/* A picture that is clear but for one pixel, behind an opaque one. No frame holds clear pixels, but they are shown. */
+static void show_clear_rest(void) {
+    enum {
+        ALL = 8 * 8 * 4,
+    };
+    film f = {.width = 8, .height = 8, .count = 2, .milliseconds = {10, 10}};
+    for (uint32_t i = 0; i < f.count; ++i) {
+        f.pictures[i] = calloc(1, ALL);
+        CHECK(f.pictures[i] != NULL);
+    }
+    for (uint32_t k = 0; k < ALL; ++k) {
+        f.pictures[0][k] = (uint8_t)((k % 4U == 3U) ? 255U : k);
+    }
+    f.pictures[1][3] = 255;
+    size_t size = 0;
+    uint8_t *file = write_film(&f, 1, &size);
+    CHECK(compare(&f, file, size) == 2U);
+    tabella_free(file);
+    free(f.pictures[0]);
+    free(f.pictures[1]);
+}
+
 int main(int argc, char **argv) {
     const uint32_t first = argc > 1 ? (uint32_t)atoi(argv[1]) : 0;
     const uint32_t count = argc > 2 ? (uint32_t)atoi(argv[2]) : 1000;
     uint64_t sum = UINT64_C(0xCBF29CE484222325);
     uint32_t frames = 0;
+    show_clear_rest();
     for (uint32_t n = first; n < first + count; ++n) {
         state = n * UINT64_C(0x9E3779B97F4A7C15) + 11U;
         film f = {0};
