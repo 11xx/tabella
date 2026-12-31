@@ -4,7 +4,6 @@
 #include <stdlib.h>
 
 #include <pthread.h>
-#include <unistd.h>
 
 #include "cpu.h"
 #include "lossy_alpha.h"
@@ -21,7 +20,6 @@ enum {
     PAD = 32, /* bytes beside the rows of planes */
     ABOVE = 8, /* rows of luma, and half as many of chroma, that a band keeps from the one above */
     AT_ONCE = 8, /* blocks whose tokens are read before they are rebuilt, with one thread */
-    USUAL_THREADS = 8,
     MOST_REBUILDING = 2, /* threads that find work while others read tokens, one for each stream */
     SPINS = 200,
 };
@@ -360,11 +358,7 @@ static void begin_picture(job *j) {
 
 static uint32_t choose_threads(const job *j, uint32_t threads) {
     const uint32_t most = j->width * j->height / TAB_THREAD_PIXELS + 1U;
-    if (threads == 0U) {
-        const long online = sysconf(_SC_NPROCESSORS_ONLN);
-        threads = (online < 1) ? 1U : (online < USUAL_THREADS) ? (uint32_t)online : USUAL_THREADS;
-    }
-    threads = least(threads, j->head.parts + MOST_REBUILDING);
+    threads = least(tab_pool_choose(threads), j->head.parts + MOST_REBUILDING);
     return least(threads, least(most, j->head.down));
 }
 

@@ -2,9 +2,6 @@
 
 #include <stdlib.h>
 
-#include <pthread.h>
-#include <unistd.h>
-
 #include "body_out.h"
 #include "container_out.h"
 #include "vectors.h"
@@ -13,7 +10,6 @@
 enum {
     BAND = 64, /* rows that a thread takes at a time */
     THREAD_PIXELS = 1 << 18, /* so many for each thread make it worth its start */
-    USUAL_THREADS = 8,
 };
 
 typedef struct taking {
@@ -127,22 +123,10 @@ bool tab_write_pixels(tab_pool *pool, const tabella_picture *picture, tab_out *o
     return has_alpha;
 }
 
-static uint32_t choose_threads(const tabella_options *options, uint32_t size) {
-    const uint32_t most = size / THREAD_PIXELS + 1U;
-    uint32_t threads = (options != NULL) ? options->threads : 0U;
-    if (threads == 0U) {
-#ifdef _WIN32
-        const long online = pthread_num_processors_np();
-#else
-        const long online = sysconf(_SC_NPROCESSORS_ONLN);
-#endif
-        threads = (online < 1) ? 1U : (online < USUAL_THREADS) ? (uint32_t)online : USUAL_THREADS;
-    }
-    return (threads < most) ? threads : most;
-}
-
 tab_pool *tab_write_pool(const tabella_options *options, uint32_t pixels) {
-    return tab_pool_open(choose_threads(options, pixels));
+    const uint32_t most = pixels / THREAD_PIXELS + 1U;
+    const uint32_t threads = tab_pool_choose((options != NULL) ? options->threads : 0U);
+    return tab_pool_open((threads < most) ? threads : most);
 }
 
 tabella_status tab_picture_check(const tabella_picture *p) {

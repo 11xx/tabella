@@ -13,6 +13,9 @@ typedef struct tab_pool tab_pool;
 /* One piece of work. worker is below the number of threads and belongs to one thread. */
 typedef void (*tab_task)(void *context, uint32_t worker, uint32_t index);
 
+/* The number that the caller asks for, or for 0 that of the processors, up to a few. */
+uint32_t tab_pool_choose(uint32_t threads);
+
 /* Null without memory. Threads that do not start are done without. */
 tab_pool *tab_pool_open(uint32_t threads);
 void tab_pool_close(tab_pool *pool);

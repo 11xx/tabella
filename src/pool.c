@@ -5,6 +5,11 @@
 #include <stdlib.h>
 
 #include <pthread.h>
+#include <unistd.h>
+
+enum {
+    USUAL_THREADS = 8,
+};
 
 typedef struct helper {
     tab_pool *pool;
@@ -64,6 +69,18 @@ static void *help(void *arg) {
     }
     pthread_mutex_unlock(&pool->lock);
     return NULL;
+}
+
+uint32_t tab_pool_choose(uint32_t threads) {
+    if (threads != 0U) {
+        return threads;
+    }
+#ifdef _WIN32
+    const long online = pthread_num_processors_np();
+#else
+    const long online = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+    return (online < 1) ? 1U : (online < USUAL_THREADS) ? (uint32_t)online : USUAL_THREADS;
 }
 
 tab_pool *tab_pool_open(uint32_t threads) {
