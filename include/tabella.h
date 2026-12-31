@@ -72,8 +72,9 @@ typedef struct tabella_extras {
 typedef struct tabella_options {
     uint32_t threads; /* at most this many, with the calling one; 0 chooses. Files and pixels do not depend on it. */
     /*
-     * Most bytes that reading may take beside file, pixels and what threads need for themselves. 0 stands for 256 MiB
-     * and 16 bytes for each pixel, to which a player adds 8 for each pixel of the animation.
+     * Most bytes that reading may take beside file, pixels and what threads need for themselves. What a file says beside
+     * its pixels counts, too. 0 stands for 256 MiB and 16 bytes for each pixel, or 24 for a player. A file that needs
+     * more is TABELLA_TOO_LARGE, and nothing beyond the limit is asked for.
      */
     size_t memory;
     const tabella_extras *extras; /* for writing, or null */

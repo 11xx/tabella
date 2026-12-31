@@ -1,7 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "container.h"
+#include "read.h"
 
 /* Moves a part behind those that are there, and gives its place. */
 static const uint8_t *add_part(uint8_t **next, tab_bytes part) {
@@ -29,7 +29,7 @@ tabella_status tabella_read_extras(const uint8_t *file, size_t size, const tabel
     tab_container_find_notes(&c, &exif, &xmp);
     /* The parts lie in the file without overlap, so that the sum is at most its size. */
     const size_t room = sizeof **extras + c.profile.size + exif.size + xmp.size;
-    if (options != NULL && options->memory != 0U && room > options->memory) {
+    if (room > tab_memory_limit(options, &c, 0)) {
         return TABELLA_TOO_LARGE;
     }
     tabella_extras *made = malloc(room);

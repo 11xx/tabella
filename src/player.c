@@ -7,7 +7,8 @@
 
 struct tabella_player {
     tab_container file;
-    tabella_options options;
+    uint32_t threads;
+    size_t memory; /* that may still be taken */
     tab_target out; /* but for where the pixels are */
     uint32_t *canvas; /* alpha at the top, then red, green and blue */
     uint32_t *over; /* a frame that is still to be laid over the canvas */
@@ -20,17 +21,6 @@ struct tabella_player {
     tabella_status status; /* the first failure */
 };
 
-/* Takes memory from the limit of the caller, if there is one. */
-static tabella_status take(tabella_player *p, size_t bytes) {
-    if (p->options.memory != 0U) {
-        if (bytes >= p->options.memory) {
-            return TABELLA_TOO_LARGE;
-        }
-        p->options.memory -= bytes;
-    }
-    return TABELLA_OK;
-}
-
 tabella_status tabella_player_open(const uint8_t *file, size_t size, const tabella_options *options,
                                    tabella_layout layout, tabella_player **player) {
     tab_target out = {0};
@@ -38,11 +28,17 @@ tabella_status tabella_player_open(const uint8_t *file, size_t size, const tabel
         return TABELLA_BAD_ARGUMENT;
     }
     tab_container c;
-    tabella_status status = tab_container_open(file, size, &c);
+    const tabella_status status = tab_container_open(file, size, &c);
     if (status != TABELLA_OK) {
         return status;
     }
     if (!tab_canvas_is_usual(&c)) {
+        return TABELLA_TOO_LARGE;
+    }
+    const size_t pixels = (size_t)c.width * c.height;
+    const size_t limit = tab_memory_limit(options, &c, 2U * sizeof(uint32_t));
+    const size_t taken = sizeof(tabella_player) + pixels * sizeof(uint32_t);
+    if (taken > limit) {
         return TABELLA_TOO_LARGE;
     }
     tabella_player *p = calloc(1, sizeof *p);
@@ -50,17 +46,13 @@ tabella_status tabella_player_open(const uint8_t *file, size_t size, const tabel
         return TABELLA_NO_MEMORY;
     }
     p->file = c;
-    p->options = (options != NULL) ? *options : (tabella_options){0};
+    p->threads = (options != NULL) ? options->threads : 0U;
+    p->memory = limit - taken;
     p->out = out;
-    const size_t pixels = (size_t)c.width * c.height;
-    status = take(p, sizeof *p + pixels * sizeof *p->canvas);
-    if (status == TABELLA_OK) {
-        p->canvas = calloc(pixels, sizeof *p->canvas);
-        status = (p->canvas != NULL) ? TABELLA_OK : TABELLA_NO_MEMORY;
-    }
-    if (status != TABELLA_OK) {
+    p->canvas = calloc(pixels, sizeof *p->canvas);
+    if (p->canvas == NULL) {
         tabella_player_close(p);
-        return status;
+        return TABELLA_NO_MEMORY;
     }
     *player = p;
     return TABELLA_OK;
@@ -136,10 +128,11 @@ static tabella_status make_room_over(tabella_player *p, size_t pixels) {
     if (pixels <= p->over_room) {
         return TABELLA_OK;
     }
-    const tabella_status status = take(p, (pixels - p->over_room) * sizeof *p->over);
-    if (status != TABELLA_OK) {
-        return status;
+    const size_t more = (pixels - p->over_room) * sizeof *p->over;
+    if (more > p->memory) {
+        return TABELLA_TOO_LARGE;
     }
+    p->memory -= more;
     free(p->over);
     p->over = malloc(pixels * sizeof *p->over);
     p->over_room = (p->over != NULL) ? pixels : 0U;
@@ -171,7 +164,7 @@ static tabella_status show(tabella_player *p, const tab_frame *f) {
         t.pixels = (uint8_t *)canvas_at(p, r.left, r.top);
         t.stride = (size_t)p->file.width * sizeof *p->canvas;
     }
-    const tabella_status status = tab_read_coded(&f->coded, &p->options, &t);
+    const tabella_status status = tab_read_coded(&f->coded, p->threads, p->memory, &t);
     for (uint32_t y = 0; y < r.height; ++y) {
         tab_little_pixels(is_over ? p->over + (size_t)y * r.width : canvas_at(p, r.left, r.top + y), r.width);
     }

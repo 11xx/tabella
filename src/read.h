@@ -20,8 +20,11 @@ bool tab_target_describe(tabella_layout layout, tab_target *t);
 /* Whether this library can read an animation of that size. */
 bool tab_canvas_is_usual(const tab_container *c);
 
-/* Reads a picture, whose size the target has already. */
-tabella_status tab_read_coded(const tab_coded *c, const tabella_options *options, const tab_target *t);
+/* Most bytes that may be taken for a file of that size: what the caller says, or the usual limit and more a pixel. */
+size_t tab_memory_limit(const tabella_options *options, const tab_container *c, uint32_t more);
+
+/* Reads a picture, whose size the target has already, in so much memory. As in the options, 0 threads choose. */
+tabella_status tab_read_coded(const tab_coded *c, uint32_t threads, size_t memory, const tab_target *t);
 
 /* Reads a lossless picture without a header, of which only green counts, into rows that follow without gaps. */
 tab_result tab_read_greens(const uint8_t *data, size_t size, uint32_t width, uint32_t height, size_t memory,

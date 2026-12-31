@@ -170,12 +170,106 @@ static void read_lossy(uint32_t width, uint32_t height) {
     free(p);
 }
 
+/* Three pictures that differ in scattered pixels, so that frames are laid over each other. */
+static uint8_t *make_film(uint32_t side, size_t *size) {
+    const tabella_animation animation = {.width = side, .height = side};
+    const tabella_picture picture = {
+        .pixels = calloc((size_t)side * side, 4),
+        .stride = (size_t)side * 4U,
+        .width = side,
+        .height = side,
+        .layout = TABELLA_RGBX,
+    };
+    uint8_t *p = (uint8_t *)(uintptr_t)picture.pixels;
+    uint8_t *file = NULL;
+    tabella_animation_writer *w = NULL;
+    CHECK(tabella_animation_writer_open(&animation, NULL, &w) == TABELLA_OK);
+    for (uint32_t i = 0; i < 3U; ++i) {
+        for (uint32_t k = 0; k < side * side; k += 1U + i * any(30)) {
+            p[k * 4U] = (uint8_t)any(256);
+        }
+        CHECK(tabella_animation_writer_add(w, &picture, 10) == TABELLA_OK);
+    }
+    CHECK(tabella_animation_writer_finish(w, &file, size) == TABELLA_OK);
+    tabella_animation_writer_close(w);
+    free(p);
+    return file;
+}
+
+/* A player asks for nothing that is beyond its limit, and for nothing at all where it cannot be opened. */
+static void play_within_limits(void) {
+    enum {
+        SIDE = 60,
+    };
+    size_t size = 0;
+    uint8_t *file = make_film(SIDE, &size);
+    uint8_t *shown = malloc(SIDE * SIDE * 4);
+    uint32_t most_frames = 0;
+    for (size_t memory = 1; most_frames < 3U; memory += (memory < 1000U) ? 1U : 97U) {
+        const tabella_options options = {.threads = 1, .memory = memory};
+        const size_t before = taken;
+        most_taken = before;
+        tabella_player *player = NULL;
+        tabella_status status = tabella_player_open(file, size, &options, TABELLA_RGBA, &player);
+        CHECK(status == TABELLA_OK || (status == TABELLA_TOO_LARGE && player == NULL && most_taken == before));
+        CHECK(memory > SIDE * SIDE * 4 || status == TABELLA_TOO_LARGE);
+        uint32_t frames = 0;
+        tabella_shown s = {0};
+        while (status == TABELLA_OK && !s.is_end) {
+            status = tabella_player_next(player, shown, SIDE * 4, &s);
+            frames += (status == TABELLA_OK && !s.is_end) ? 1U : 0U;
+        }
+        tabella_player_close(player);
+        CHECK(status == TABELLA_OK ? frames == 3U : status == TABELLA_TOO_LARGE && frames >= most_frames);
+        CHECK(taken == before && most_taken - before <= memory);
+        most_frames = frames;
+    }
+    tabella_free(file);
+    free(shown);
+}
+
+/* What stands beside the pixels counts, with a limit of the caller and with the usual one. */
+static void read_notes_within_limits(void) {
+    enum {
+        NOTE = 256 << 20,
+    };
+    static uint8_t big[NOTE + 200]; /* of which hardly any is ever touched */
+    const uint8_t pixel[4] = {1, 2, 3, 4};
+    const tabella_picture picture = {.pixels = pixel, .stride = 4, .width = 1, .height = 1, .layout = TABELLA_RGBA};
+    const tabella_extras extras = {.xmp = pixel, .xmp_size = 2};
+    uint8_t *file = NULL;
+    size_t size = 0;
+    CHECK(tabella_write(&picture, &(tabella_options){.extras = &extras}, &file, &size) == TABELLA_OK);
+    const size_t room = sizeof extras + 2U;
+    tabella_extras *back = NULL;
+    const size_t before = taken;
+    most_taken = before;
+    CHECK(tabella_read_extras(file, size, &(tabella_options){.memory = room - 1U}, &back) == TABELLA_TOO_LARGE);
+    CHECK(back == NULL && most_taken == before);
+    CHECK(tabella_read_extras(file, size, &(tabella_options){.memory = room}, &back) == TABELLA_OK);
+    CHECK(most_taken - before == room);
+    tabella_free(back);
+    back = NULL;
+    memcpy(big, file, size);
+    tabella_free(file);
+    const uint32_t lengths[2] = {(uint32_t)size + NOTE - 2U - 8U, NOTE}; /* of the file and of the last chunk */
+    for (uint32_t i = 0; i < 4U; ++i) {
+        big[4U + i] = (uint8_t)(lengths[0] >> (8U * i));
+        big[size - 6U + i] = (uint8_t)(lengths[1] >> (8U * i));
+    }
+    most_taken = taken;
+    CHECK(tabella_read_extras(big, size + NOTE - 2U, NULL, &back) == TABELLA_TOO_LARGE);
+    CHECK(back == NULL && most_taken == taken);
+}
+
 int main(int argc, char **argv) {
     const uint32_t first = argc > 1 ? (uint32_t)atoi(argv[1]) : 0;
     const uint32_t count = argc > 2 ? (uint32_t)atoi(argv[2]) : 2000;
     uint32_t read = 0;
     state = 1;
     read_lossy(1000, 800);
+    play_within_limits();
+    read_notes_within_limits();
     for (uint32_t n = first; n < first + count; ++n) {
         state = n * UINT64_C(0x9E3779B97F4A7C15) + 5U;
         bits b = {0};

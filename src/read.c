@@ -12,9 +12,18 @@ enum {
 };
 
 #define USUAL_MEMORY (UINT64_C(256) << 20U)
+#define USUAL_PIXEL UINT64_C(16)
 
 bool tab_canvas_is_usual(const tab_container *c) {
     return c->width <= TABELLA_MOST_SIDE_READ && c->height <= TABELLA_MOST_SIDE_READ;
+}
+
+size_t tab_memory_limit(const tabella_options *options, const tab_container *c, uint32_t more) {
+    if (options != NULL && options->memory != 0U) {
+        return options->memory;
+    }
+    const uint64_t usual = USUAL_MEMORY + (uint64_t)c->width * c->height * (USUAL_PIXEL + more);
+    return (usual < SIZE_MAX) ? (size_t)usual : SIZE_MAX;
 }
 
 /* Fills in what an animation says about its frames, as far as the file goes. */
@@ -262,14 +271,10 @@ tab_result tab_read_greens(const uint8_t *data, size_t size, uint32_t width, uin
     return read_lossless(data, size, 1, memory, &t);
 }
 
-tabella_status tab_read_coded(const tab_coded *c, const tabella_options *options, const tab_target *t) {
+tabella_status tab_read_coded(const tab_coded *c, uint32_t threads, size_t memory, const tab_target *t) {
     if (c->is_lossy && !c->is_whole) {
         return TABELLA_CUT_OFF;
     }
-    const uint64_t usual = USUAL_MEMORY + (uint64_t)c->width * c->height * 16U;
-    const size_t limit = (options != NULL) ? options->memory : 0U;
-    const size_t memory = (limit != 0U) ? limit : (usual < SIZE_MAX) ? (size_t)usual : SIZE_MAX;
-    const uint32_t threads = (options != NULL) ? options->threads : 0U;
     const tab_result result = c->is_lossy ? tab_lossy_read(c, t, threads, memory)
                                           : read_lossless(c->pixels.at + HEADER, c->pixels.size - HEADER,
                                                           (threads != 0U) ? threads : 2U, memory, t);
@@ -277,7 +282,7 @@ tabella_status tab_read_coded(const tab_coded *c, const tabella_options *options
     case TAB_FINE:
         return TABELLA_OK;
     case TAB_FULL:
-        return (limit != 0U) ? TABELLA_TOO_LARGE : TABELLA_NO_MEMORY;
+        return TABELLA_TOO_LARGE;
     case TAB_NO_MEMORY:
         return TABELLA_NO_MEMORY;
     case TAB_BROKEN:
@@ -298,7 +303,7 @@ bool tab_target_describe(tabella_layout layout, tab_target *t) {
 }
 
 /* What an animation shows first: its first frame, and nothing around it. */
-static tabella_status read_first_frame(tab_container *c, const tabella_options *options, tab_target *t) {
+static tabella_status read_first_frame(tab_container *c, uint32_t threads, size_t memory, tab_target *t) {
     tab_frame f;
     const tabella_status status = tab_container_next(c, &f);
     if (status != TABELLA_OK || f.coded.pixels.at == NULL) {
@@ -317,7 +322,7 @@ static tabella_status read_first_frame(tab_container *c, const tabella_options *
     t->pixels += f.top * t->stride + (size_t)f.left * t->bytes;
     t->width = f.coded.width;
     t->height = f.coded.height;
-    return tab_read_coded(&f.coded, options, t);
+    return tab_read_coded(&f.coded, threads, memory, t);
 }
 
 tabella_status tabella_read(const uint8_t *file, size_t size, const tabella_options *options, tabella_layout layout,
@@ -334,12 +339,14 @@ tabella_status tabella_read(const uint8_t *file, size_t size, const tabella_opti
     if (stride < (size_t)c.width * t.bytes) {
         return TABELLA_BAD_ARGUMENT;
     }
+    const uint32_t threads = (options != NULL) ? options->threads : 0U;
+    const size_t memory = tab_memory_limit(options, &c, 0);
     if (c.is_animation) {
-        return read_first_frame(&c, options, &t);
+        return read_first_frame(&c, threads, memory, &t);
     }
     t.width = c.width;
     t.height = c.height;
-    return tab_read_coded(&c.still, options, &t);
+    return tab_read_coded(&c.still, threads, memory, &t);
 }
 
 tabella_status tabella_read_new(const uint8_t *file, size_t size, const tabella_options *options, tabella_layout layout,
