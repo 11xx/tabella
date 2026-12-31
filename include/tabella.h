@@ -67,7 +67,10 @@ typedef struct tabella_extras {
 /* Null takes the usual ones, which are those of a structure full of zeros. */
 typedef struct tabella_options {
     uint32_t threads; /* at most this many, with the calling one; 0 chooses. Files and pixels do not depend on it. */
-    /* Most bytes that reading may take beside file and pixels. 0 stands for 256 MiB and 16 bytes for each pixel. */
+    /*
+     * Most bytes that reading may take beside file, pixels and what threads need for themselves. 0 stands for 256 MiB
+     * and 16 bytes for each pixel, to which a player adds 8 for each pixel of the animation.
+     */
     size_t memory;
     const tabella_extras *extras; /* for writing, or null */
 } tabella_options;

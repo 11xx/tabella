@@ -7,7 +7,7 @@
 
 #include "any_stream.h"
 
-/* The memory that is lent now. */
+/* The memory that is lent now, and the most that ever was. */
 static struct {
     const void *at;
     size_t size;
@@ -85,6 +85,7 @@ static tabella_status read_any(const uint8_t *file, size_t size, const tabella_i
     const tabella_options options = {.threads = any(4), .memory = memory};
     const tabella_status status = tabella_read(file, size, &options, layout, pixels, stride);
     CHECK(taken == before);
+    CHECK(memory == 0U || most_taken - before <= memory);
     for (size_t i = 0; status == TABELLA_OK && right != NULL && i < (size_t)info->width * info->height; ++i) {
         const uint8_t *a = right + i * 4U;
         const uint8_t *p = pixels + i / info->width * stride + i % info->width * bytes;

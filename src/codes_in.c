@@ -44,8 +44,7 @@ static bool make_room(tab_groups *g, uint32_t more) {
         return true;
     }
     const uint64_t room = (uint64_t)g->room * 2U + more;
-    const uint64_t left = g->most + (uint64_t)g->room * sizeof *g->parts;
-    if (room > UINT32_MAX || room * sizeof *g->parts > left) {
+    if (room > UINT32_MAX || room * sizeof *g->parts > g->most) { /* the old ones are still there for a while */
         return false;
     }
     uint32_t *parts = realloc(g->parts, (size_t)room * sizeof *parts);
@@ -53,8 +52,8 @@ static bool make_room(tab_groups *g, uint32_t more) {
         return false;
     }
     g->parts = parts;
+    g->most = g->most + g->room * sizeof *parts - (size_t)room * sizeof *parts;
     g->room = (uint32_t)room;
-    g->most = (size_t)(left - room * sizeof *parts);
     return true;
 }
 

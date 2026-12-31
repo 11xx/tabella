@@ -53,7 +53,7 @@ tabella_status tabella_player_open(const uint8_t *file, size_t size, const tabel
     p->options = (options != NULL) ? *options : (tabella_options){0};
     p->out = out;
     const size_t pixels = (size_t)c.width * c.height;
-    status = take(p, pixels * sizeof *p->canvas);
+    status = take(p, sizeof *p + pixels * sizeof *p->canvas);
     if (status == TABELLA_OK) {
         p->canvas = calloc(pixels, sizeof *p->canvas);
         status = (p->canvas != NULL) ? TABELLA_OK : TABELLA_NO_MEMORY;

@@ -92,13 +92,15 @@ static tab_result read_cache_bits(reader *r, uint32_t *bits) {
     return TAB_FINE;
 }
 
-/* Reads one of the small images that say something about the picture. */
+/* Reads one of the small images that say something about the picture. Its codes take memory only until it is done. */
 static tab_result read_small(reader *r, uint32_t width, uint32_t height, uint32_t **out) {
     tab_stream s = {.width = width, .height = height, .groups = {.most = r->memory}};
     tab_result result = read_cache_bits(r, &s.cache_bits);
     if (result == TAB_FINE) {
         result = tab_groups_read(&s.groups, &r->in, 1, NULL, 1, s.cache_bits);
     }
+    const size_t lent = r->memory - s.groups.most;
+    r->memory -= lent;
     if (result == TAB_FINE) {
         *out = take_words(r, (size_t)width * height);
         result = (*out != NULL) ? TAB_FINE : TAB_FULL;
@@ -109,6 +111,7 @@ static tab_result read_small(reader *r, uint32_t width, uint32_t height, uint32_
         result = tab_read_pixels(&r->in, &s, &tab_as_coded, r->cache, &span, width * height);
     }
     tab_groups_free(&s.groups);
+    r->memory += lent;
     return result;
 }
 
@@ -122,9 +125,9 @@ static tab_result read_colours(reader *r, tab_change *c, uint32_t *width) {
     uint32_t *deltas = NULL;
     const tab_result result = read_small(r, count, 1, &deltas);
     if (result == TAB_FINE) {
-        c->data = calloc(256, sizeof *c->data);
-        for (uint32_t i = 0; c->data != NULL && i < count; ++i) {
-            c->data[i] = plus(deltas[i], (i != 0U) ? c->data[i - 1U] : 0U);
+        c->data = take_words(r, 256);
+        for (uint32_t i = 0; c->data != NULL && i < 256U; ++i) {
+            c->data[i] = (i < count) ? plus(deltas[i], (i != 0U) ? c->data[i - 1U] : 0U) : 0U;
         }
     }
     free(deltas);
@@ -165,12 +168,12 @@ static tab_result read_changes(reader *r, uint32_t *width, uint32_t height) {
 }
 
 /* Gives each group that a tile uses a place, in the order in which they are met. A file may list others as well. */
-static uint32_t *place_groups(uint32_t *tiles, uint32_t count, uint32_t *listed, uint32_t *used) {
+static uint32_t *place_groups(reader *r, uint32_t *tiles, uint32_t count, uint32_t *listed, uint32_t *used) {
     for (uint32_t t = 0; t < count; ++t) {
         tiles[t] = tiles[t] >> 8U & 0xFFFFU;
         *listed = (tiles[t] >= *listed) ? tiles[t] + 1U : *listed;
     }
-    uint32_t *places = malloc(*listed * sizeof *places);
+    uint32_t *places = take_words(r, *listed);
     if (places == NULL) {
         return NULL;
     }
@@ -200,7 +203,7 @@ static tab_result read_stream(reader *r, tab_stream *s, uint32_t **tiles) {
         const uint32_t down = tiles_of(s->height, s->tile_bits);
         result = read_small(r, across, down, tiles);
         if (result == TAB_FINE) {
-            places = place_groups(*tiles, across * down, &listed, &used);
+            places = place_groups(r, *tiles, across * down, &listed, &used);
             result = (places != NULL) ? TAB_FINE : TAB_FULL;
         }
         s->tiles = (used > 1U) ? *tiles : NULL;
@@ -210,6 +213,7 @@ static tab_result read_stream(reader *r, tab_stream *s, uint32_t **tiles) {
         result = tab_groups_read(&s->groups, &r->in, listed, places, used, s->cache_bits);
         r->memory = s->groups.most;
     }
+    r->memory += (places != NULL) ? listed * sizeof *places : 0U;
     free(places);
     return result;
 }
@@ -217,11 +221,14 @@ static tab_result read_stream(reader *r, tab_stream *s, uint32_t **tiles) {
 /* Reads all behind the header of a lossless picture. */
 static tab_result read_lossless(const uint8_t *data, size_t size, uint32_t threads, size_t memory,
                                 const tab_target *t) {
+    if (memory < sizeof(reader)) {
+        return TAB_FULL;
+    }
     reader *r = malloc(sizeof *r);
     if (r == NULL) {
         return TAB_FULL;
     }
-    r->memory = memory;
+    r->memory = memory - sizeof *r;
     r->in = (tab_in){.next = data, .end = data + size, .tail = r->tail};
     r->changes = (tab_changes){0};
     tab_stream s = {.width = t->width, .height = t->height};
@@ -301,14 +308,13 @@ static tabella_status read_first_frame(tab_container *c, const tabella_options *
     if (!tab_canvas_is_usual(c)) {
         return TABELLA_TOO_LARGE;
     }
-    uint32_t *nothing = calloc(c->width, sizeof *nothing);
-    if (nothing == NULL) {
-        return TABELLA_NO_MEMORY;
-    }
+    static const uint32_t nothing[256];
     for (uint32_t y = 0; y < c->height; ++y) {
-        tab_store_row(nothing, c->width, t->bytes, t->is_blue_first, t->is_opaque, t->pixels + y * t->stride);
+        for (uint32_t x = 0; x < c->width; x += 256U) {
+            tab_store_row(nothing, (c->width - x < 256U) ? c->width - x : 256U, t->bytes, t->is_blue_first,
+                          t->is_opaque, t->pixels + y * t->stride + (size_t)x * t->bytes);
+        }
     }
-    free(nothing);
     t->pixels += f.top * t->stride + (size_t)f.left * t->bytes;
     t->width = f.coded.width;
     t->height = f.coded.height;
