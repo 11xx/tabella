@@ -560,16 +560,21 @@ uint32_t tab_slot_bits(uint32_t size) {
     return bits;
 }
 
+void tab_memory_close(tab_memory *m) {
+    free(m->recent);
+    free(m->nodes);
+    *m = (tab_memory){0};
+}
+
 bool tab_memory_open(tab_memory *m, uint32_t size) {
     *m = (tab_memory){.slot_bits = tab_slot_bits(size)};
     m->recent = calloc((size_t)2 << m->slot_bits, sizeof *m->recent);
     m->nodes = malloc(NODES * sizeof *m->nodes);
-    return m->recent != NULL && m->nodes != NULL;
-}
-
-void tab_memory_close(tab_memory *m) {
-    free(m->recent);
-    free(m->nodes);
+    if (m->recent == NULL || m->nodes == NULL) {
+        tab_memory_close(m);
+        return false;
+    }
+    return true;
 }
 
 static finder finder_for(const tab_search *s, uint32_t (*recent)[WAYS], uint32_t *cache) {
