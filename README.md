@@ -1,54 +1,48 @@
 # tabella
 
-Writes lossless WebP about eight times faster than libwebp, at nearly the same size.
+A fast lossless WebP library for photographs, drawings, logos and icons.
 
-WebP is really two formats. The lossy one replaces JPEG, and the lossless one replaces PNG. This library is for the lossless one: logos, drawings, screenshots, and photos that have to stay exact.
+To choose how to compress a photograph, tabella tries a few ways on small samples, taking in both the clear sky and the leaves on a tree. Every pixel comes back exactly, even the colour of a fully transparent one.
 
-It opens in every browser and makes small files, but libwebp needs a while to write them. Its fastest level is quicker and gives up most of what makes the format worth it. This library doesn't make you choose:
+## Smaller than libwebp at level 6, in a tenth of the time
 
-| 25 screens, documents, maps and photos | Size | Save | Open |
-|---|---:|---:|---:|
-| tabella, 8 threads | 184 kB | 11.9 ms | 6.3 ms |
-| tabella, 1 thread | 184 kB | 21.6 ms | 6.2 ms |
-| libwebp, level 6 | 179 kB | 163.9 ms | 6.5 ms |
-| libwebp, level 0 | 593 kB | 37.4 ms | 15.3 ms |
+<p align="center"><picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/speed-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/images/speed-narrow-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/speed-dark.svg">
+  <img src="docs/images/speed-light.svg" width="840" alt="Average lossless WebP size and time to save and open. tabella takes 18.5 ms on eight threads or 29 ms on one for 172 kB. libwebp takes 55 ms for 593 kB at its fastest, 176 ms for 179 kB at level 6 and 3.3 seconds for 170 kB at level 9.">
+</picture></p>
 
-You get a normal `.webp` file, and every pixel comes back exactly. These are averages, each call in a new process. Photos open 1.5 times faster than with libwebp, and pages of code a little slower. Photos and maps come out 8 to 12% larger than at level 6.
+On eight threads, tabella saved a picture and opened it again in 18.5 ms. Even on one, it took about half the time libwebp needed at its fastest setting. Only levels 8 and 9 of libwebp made smaller files, by less than 1%.
 
-If the programs you use can open JPEG XL, use [titellus](https://github.com/11xx/titellus) instead. Its files are a quarter smaller, and it is more than twice as fast. For PNG there is [pagella](https://github.com/11xx/pagella).
+These are geometric means over 25 screens, documents, maps, diagrams and photographs, each saved and opened in a fresh process.
+
+## Pictures for the web
+
+On 52 pictures from the web, tabella took 4.2 ms to save a picture and 0.25 ms to open it on one thread. At level 6, libwebp took 17.9 and 0.48 ms. tabella's files were 2% smaller.
+
+For the four large photographs, the average time to save fell from 261 ms to 37, and the files were 3% smaller. If you can spare a little detail, lossy WebP makes much smaller photographs.
 
 ## Install
 
 ```sh
 make && make install
+make tool install-tool PAGELLA=../pagella
 ```
 
-Everything goes into `~/.local`. Set `PREFIX` to install somewhere else.
+You need a C11 compiler and GNU Make. Everything goes into `~/.local`. Set `PREFIX` to install somewhere else. On Linux, `make install-shared` adds the shared library.
 
-You need a C11 compiler and GNU Make. [The header](include/tabella.h) explains the library, and `pkg-config --static --cflags --libs tabella` says how to link it:
+For the command line tool, build [pagella](https://github.com/11xx/pagella) in `../pagella` first. The library itself doesn't need it.
 
-```c
-tabella_picture picture = {pixels, stride, width, height, TABELLA_BGRX};
-uint8_t *file;
-size_t size;
-tabella_write(&picture, NULL, &file, &size);
-```
+Run `tabella logo.png` to get `logo.webp`, or `tabella photo.webp` to get `photo.png`. Animations stay animations, and colour profiles, Exif and XMP go both ways.
+
+[The header](include/tabella.h) explains the library. [How it works](docs/how-it-works.md).
 
 ## Before you rely on it
 
-This is a research preview.
+This is a research preview. tabella opens both lossy and lossless WebP files. It saves only lossless WebP, up to 16,383 pixels on each side.
 
-- It is lossless only, and won't open lossy or animated WebP files. If a photo may lose a little, lossy WebP from libwebp is many times smaller.
-- No side can be longer than 16,383 pixels. That is a limit of WebP.
-- It doesn't write colour profiles yet. When it opens a file, it says whether there is one.
-- Its files are checked pixel by pixel with libwebp and FFmpeg. The reader has been given broken files and fuzzed, but nobody else has reviewed it.
-- It is fastest on x86 processors with AVX2. Elsewhere it is plain C, which writes the same files but has only been tested on x86.
-
-[How it works](docs/how-it-works.md).
-
-## The name
-
-In Latin, a tabella is a small tablet. It was also a small painting, and a letter to be carried to someone.
+The tests compare pixels with libwebp. They run on x86-64, 32-bit x86, 64-bit ARM and macOS.
 
 ## Licence
 
