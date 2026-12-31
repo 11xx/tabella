@@ -5,7 +5,6 @@
 enum {
     BAND = 16, /* rows that a thread takes at a time */
     MOST_BANDS = (TABELLA_MOST_SIDE + BAND - 1) / BAND,
-    LEAST_RUN = 6, /* pixels without change that are worth making transparent */
 };
 
 typedef struct extent {
@@ -82,34 +81,12 @@ tab_change_box tab_find_changes(tab_pool *pool, const uint32_t *now, const uint3
     };
 }
 
-/* How many pixels from x on do not change, up to the end or as many as matter. */
-static uint32_t run_from(const uint32_t *now, const uint32_t *before, uint32_t x, uint32_t end) {
-    uint32_t run = 0;
-    while (x + run < end && run < LEAST_RUN && now[x + run] == before[x + run]) {
-        run += 1U;
-    }
-    return run;
-}
-
 void tab_cut_out(const uint32_t *now, const uint32_t *before, uint32_t width, tabella_rectangle box, uint32_t *part) {
     for (uint32_t y = 0; y < box.height; ++y) {
         const size_t row = (size_t)(box.top + y) * width + box.left;
-        const uint32_t *n = now + row;
-        const uint32_t *b = before + row;
         uint32_t *to = part + (size_t)y * box.width;
-        const uint32_t *above = (y != 0U) ? to - box.width : NULL;
         for (uint32_t x = 0; x < box.width; ++x) {
-            if (n[x] != b[x]) {
-                to[x] = n[x];
-                continue;
-            }
-            /* What goes on like its neighbours costs nothing, whichever of the two it is. */
-            const bool is_left_clear = x != 0U && to[x - 1U] == 0U;
-            const bool is_above_clear = above != NULL && above[x] == 0U;
-            const bool goes_on = (x != 0U && to[x - 1U] == n[x]) || (above != NULL && above[x] == n[x]);
-            const bool is_clear = is_left_clear || n[x] >> 24U != 255U ||
-                                  (!goes_on && (is_above_clear || run_from(n, b, x, box.width) == LEAST_RUN));
-            to[x] = is_clear ? 0U : n[x];
+            to[x] = (now[row + x] != before[row + x]) ? now[row + x] : 0U;
         }
     }
 }

@@ -17,7 +17,7 @@ Copies are searched in strips of 256 Ki pixels, each of which may look back into
 A frame of a WebP animation is a picture of its own that covers a rectangle of the canvas. It cannot copy from the frame before, so all that can be saved is what a frame need not say. (`animation_out.c`, `changes.c`)
 
 - The rectangle holds all pixels that differ from the picture before, and begins at even places, as the format wants.
-- Inside of it, pixels that do not change may be transparent, so that the old ones show through. A pixel becomes transparent when it continues its neighbours that way or begins a run of such pixels, and stays as it is when that costs nothing.
+- Inside of it, pixels that do not change become transparent, so that the old ones show through. When that takes away too few of the edges on which the size depends, the frame says all pixels instead.
 - Where new pixels are not opaque they cannot be laid over old ones. Then the rectangle takes the place of what is there, or the place of the last frame is cleared first: whichever leaves fewer edges.
 - A picture like the one before only lets that one last longer.
 - After ten seconds the next change is a full picture, so that a player can go on from there.

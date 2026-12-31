@@ -8,6 +8,7 @@
 enum {
     MOST_MILLISECONDS = (1 << 24) - 1, /* that one frame can last */
     USUAL_FULL_MILLISECONDS = 10000,
+    MOST_CUT = 95, /* percent of the edges that transparent pixels have to leave, to be worth their alpha */
     TIME_AT = 12, /* in a frame's chunk */
     BITS_AT = 15,
     IS_CLEARED = 1,
@@ -149,12 +150,17 @@ static void write_frame(tabella_animation_writer *w, tabella_rectangle r, const 
 /* Writes a part of the next picture, over what is shown or in its place. */
 static void write_part(tabella_animation_writer *w, tab_change_box c) {
     const uint32_t width = w->animation.width;
-    if (c.has_holes) {
-        write_frame(w, c.box, w->next + (size_t)c.box.top * width + c.box.left, width, false);
-        return;
+    const uint32_t *corner = w->next + (size_t)c.box.top * width + c.box.left;
+    if (!c.has_holes) {
+        tab_cut_out(w->next, w->shown, width, c.box, w->part);
+        const uint64_t cut = tab_count_edges(w->part, c.box.width, c.box.width, c.box.height);
+        const uint64_t all = tab_count_edges(corner, width, c.box.width, c.box.height);
+        if (cut * 100U <= all * MOST_CUT) {
+            write_frame(w, c.box, w->part, c.box.width, true);
+            return;
+        }
     }
-    tab_cut_out(w->next, w->shown, width, c.box, w->part);
-    write_frame(w, c.box, w->part, c.box.width, true);
+    write_frame(w, c.box, corner, width, false);
 }
 
 /*

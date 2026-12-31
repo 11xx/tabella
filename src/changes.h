@@ -16,10 +16,7 @@ typedef struct tab_change_box {
 tab_change_box tab_find_changes(tab_pool *pool, const uint32_t *now, const uint32_t *before, uint32_t width,
                                 uint32_t height);
 
-/*
- * Copies what a box shows, but pixels that do not change may become transparent. That is done where it makes the frame
- * smaller to write.
- */
+/* Copies what a box shows, with transparent pixels in place of those that do not change. */
 void tab_cut_out(const uint32_t *now, const uint32_t *before, uint32_t width, tabella_rectangle box, uint32_t *part);
 
 /* How many pixels equal neither the one to the left nor the one above, which is about what a frame costs. */
