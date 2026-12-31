@@ -16,9 +16,8 @@ enum {
     MOST_EAGER = 32,
     PHOTO = 75, /* percent of tiles that are guessed, from which on copies are very rare */
     SAVED = 200, /* a cache is to save one part in so many, as readers put copied pixels into it as well */
-    LESSON = 1 << 15, /* pixels that are enough to learn from when there is only one way */
+    LESSON = 1 << 15, /* pixels that are enough to learn from */
     CLEAR = 45, /* percent of tiles that are best guessed, from which on nothing else is tried */
-    CLOSE = 30, /* percent of tiles by which the degrees of eagerness have to differ in a small picture */
 };
 
 /* What is done to pixels before they are written. */
@@ -197,8 +196,29 @@ static uint64_t bits_in(const tab_out *o) {
     return (uint64_t)(o->bits.next - o->start) * 8U + o->bits.count;
 }
 
-static bool learn_from(tab_look *look, const tab_search *s, const tab_token *tokens, uint32_t count, uint32_t times) {
-    return tab_look_learn(look, s->pixels, s->size, s->marks, tokens, count, times);
+/*
+ * Leaves only pixels in the middle to search when there are more than enough to learn from. Samples stay whole when
+ * there is a choice, as their parts differ and each speaks for a part of the picture.
+ */
+static void search_less(const subject *s, tab_search *search) {
+    if (search->size > LESSON && (s->times == 1U || !s->has_choice)) {
+        const uint32_t from = (search->size - LESSON) / 2U & ~63U;
+        search->pixels += from;
+        search->marks.left += from / 64U;
+        search->marks.above += from / 64U;
+        search->size = LESSON;
+    }
+}
+
+/* What all pixels of a subject cost, and each symbol, by the tokens of a part of them. */
+static bool learn_from(tab_look *look, const tab_search *s, uint32_t size, const tab_token *tokens, uint32_t count,
+                       uint32_t times) {
+    const double share = (double)size / s->size;
+    if (!tab_look_learn(look, s->pixels, s->size, s->marks, tokens, count, times * (uint32_t)(share + 0.5))) {
+        return false;
+    }
+    look->bits *= share;
+    return true;
 }
 
 /*
@@ -216,16 +236,17 @@ static bool learn_unchanged(subject *s) {
     tab_prices_guess(&usual, (s->colours != NULL) ? 8 : 18, 8, 5, 5);
     tab_search search = search_in(s->v, s, &s->ways[(s->colours != NULL) ? INDEXED : LESS_GREEN], &usual);
     search.cache_bits = most_cache;
+    search_less(s, &search);
     uint32_t count = 0;
     void *memory;
     const tab_token *tokens = tab_search_all(&search, &count, &memory);
     bool is_fine =
         tokens != NULL && tab_out_reserve(&o, 8) && (s->colours == NULL || tab_palette_write(&o, s->colours, false));
     if (is_fine) {
-        ways[tab_is_green_shared(s->v->pixels, tokens, count) ? AS_THEY_ARE : LESS_GREEN].is_open = false;
+        ways[tab_is_green_shared(search.pixels, tokens, count) ? AS_THEY_ARE : LESS_GREEN].is_open = false;
     }
     for (uint32_t k = AS_THEY_ARE; k <= INDEXED && is_fine; ++k) {
-        is_fine = !ways[k].is_open || learn_from(&ways[k].look, &search, tokens, count, s->times);
+        is_fine = !ways[k].is_open || learn_from(&ways[k].look, &search, s->v->size, tokens, count, s->times);
     }
     ways[INDEXED].look.bits += (double)bits_in(&o) / s->times;
     free(memory);
@@ -248,17 +269,12 @@ static bool learn_changed(tab_pool *pool, subject *s, way *w) {
     tab_search search = search_in(&w->made, s, w, &usual);
     search.has_runs_only = search.is_noisy; /* else copies hide how much the pixels between them have in common */
     search.cache_bits = w->look.most_cache;
-    if (!s->has_choice && search.size > LESSON) {
-        const uint32_t from = (search.size - LESSON) / 2U & ~63U;
-        search.pixels += from;
-        search.marks.left += from / 64U;
-        search.marks.above += from / 64U;
-        search.size = LESSON;
-    }
+    const uint32_t size = search.size;
+    search_less(s, &search);
     uint32_t count = 0;
     void *memory;
     const tab_token *tokens = tab_search_all(&search, &count, &memory);
-    const bool is_fine = tokens != NULL && learn_from(&w->look, &search, tokens, count, s->times);
+    const bool is_fine = tokens != NULL && learn_from(&w->look, &search, size, tokens, count, s->times);
     w->look.bits += (double)bits_in(&w->head);
     free(memory);
     return is_fine;
@@ -289,7 +305,6 @@ static bool learn_ways(tab_pool *pool, subject *s) {
     }
     const uint32_t least = tab_guesses_share(&s->guesses, LEAST_EAGER);
     const uint32_t most = tab_guesses_share(&s->guesses, MOST_EAGER);
-    const uint32_t apart = (s->times == 1U) ? CLOSE : 0U;
     const bool is_clear = s->colours == NULL && least >= CLEAR;
     const bool has_copies = s->colours != NULL || least < CLEAR;
     s->ways[AS_THEY_ARE].is_open = has_copies;
@@ -297,7 +312,7 @@ static bool learn_ways(tab_pool *pool, subject *s) {
     s->ways[INDEXED].is_open = s->colours != NULL;
     s->ways[PACKED].is_open = s->colours != NULL && s->colours->count <= TAB_PACKED_COLOURS;
     s->ways[GUESSED].eagerness = LEAST_EAGER;
-    s->ways[GUESSED].is_open = !is_clear && least >= LEAST_GUESSED && least + apart < most;
+    s->ways[GUESSED].is_open = s->times > 1U && !is_clear && least >= LEAST_GUESSED && least < most;
     s->ways[GUESSED + 1].eagerness = MOST_EAGER;
     s->ways[GUESSED + 1].is_open = most >= LEAST_GUESSED && (most >= CLEAR || least > most / 3U || s->times == 1U);
     uint32_t open = 0;
