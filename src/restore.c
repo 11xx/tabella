@@ -17,19 +17,8 @@ static inline uint32_t plus(uint32_t a, uint32_t b) {
     return (((a & odd) + (b & odd)) & odd) | (((a & ~odd) + (b & ~odd)) & ~odd);
 }
 
-static inline uint32_t mean(uint32_t a, uint32_t b) {
-    return (a & b) + (((a ^ b) & 0xFEFEFEFEU) >> 1U);
-}
-
-typedef void (*undo_guess)(const uint32_t *above, uint32_t count, uint32_t *p);
-
 /* Each takes what a guess left of some pixels in a row and puts the pixels there. p[-1] and above[-1] are there. */
-#define UNDO(NAME, GUESS)                                                                                              \
-    static void NAME(const uint32_t *above, uint32_t count, uint32_t *p) {                                             \
-        for (uint32_t i = 0; i < count; ++i) {                                                                         \
-            p[i] = plus(p[i], GUESS);                                                                                  \
-        }                                                                                                              \
-    }
+typedef void (*undo_guess)(const uint32_t *above, uint32_t count, uint32_t *p);
 
 static void undo_black(const uint32_t *above, uint32_t count, uint32_t *p) {
     (void)above;
@@ -38,28 +27,57 @@ static void undo_black(const uint32_t *above, uint32_t count, uint32_t *p) {
     }
 }
 
-UNDO(undo_top, above[i])
-UNDO(undo_top_right, above[i + 1U])
-UNDO(undo_top_left, (above - 1)[i])
-UNDO(undo_mean_top_left, mean((above - 1)[i], above[i]))
-UNDO(undo_mean_top_right, mean(above[i], above[i + 1U]))
-
 #if TAB_X86
 
-static inline __m128i one(uint32_t p) {
-    return _mm_cvtsi32_si128((int)p);
+static inline __m128i one(const uint32_t *p) {
+    return _mm_cvtsi32_si128((int)*p);
 }
 
-static inline __m128i mean_of(__m128i a, __m128i b) {
-    return _mm_sub_epi8(_mm_avg_epu8(a, b), _mm_and_si128(_mm_xor_si128(a, b), _mm_set1_epi8(1)));
+static inline __m128i four(const uint32_t *p) {
+    return _mm_loadu_si128((const __m128i *)(const void *)p);
 }
+
+static inline __m128i not_of(__m128i a) {
+    return _mm_xor_si128(a, _mm_set1_epi8(-1));
+}
+
+/* The mean rounded down of what a and b are the complements of, as a complement. */
+static inline __m128i not_mean(__m128i a, __m128i b) {
+    return _mm_avg_epu8(a, b);
+}
+
+/* For guesses that do not look to the left, and take only what the row above has. */
+#define UNDO(NAME, GUESS)                                                                                              \
+    static void NAME(const uint32_t *above, uint32_t count, uint32_t *p) {                                             \
+        uint32_t i = 0;                                                                                                \
+        for (; i + 4U <= count; i += 4U) {                                                                             \
+            const __m128i corner = four(above + i - 1);                                                                \
+            const __m128i top = four(above + i);                                                                       \
+            const __m128i right = four(above + i + 1);                                                                 \
+            (void)corner, (void)top, (void)right;                                                                      \
+            _mm_storeu_si128((__m128i *)(void *)(p + i), _mm_add_epi8(four(p + i), GUESS));                            \
+        }                                                                                                              \
+        for (; i < count; ++i) {                                                                                       \
+            const __m128i corner = one(above + i - 1);                                                                 \
+            const __m128i top = one(above + i);                                                                        \
+            const __m128i right = one(above + i + 1);                                                                  \
+            (void)corner, (void)top, (void)right;                                                                      \
+            p[i] = (uint32_t)_mm_cvtsi128_si32(_mm_add_epi8(one(p + i), GUESS));                                       \
+        }                                                                                                              \
+    }
+
+UNDO(undo_top, top)
+UNDO(undo_top_right, right)
+UNDO(undo_top_left, corner)
+UNDO(undo_mean_top_left, not_of(not_mean(not_of(corner), not_of(top))))
+UNDO(undo_mean_top_right, not_of(not_mean(not_of(top), not_of(right))))
 
 static void undo_left(const uint32_t *above, uint32_t count, uint32_t *p) {
     (void)above;
     __m128i left = _mm_set1_epi32((int)(p - 1)[0]);
     uint32_t i = 0;
     for (; i + 4U <= count; i += 4U) {
-        __m128i v = _mm_loadu_si128((const __m128i *)(const void *)(p + i));
+        __m128i v = four(p + i);
         v = _mm_add_epi8(v, _mm_slli_si128(v, 4));
         v = _mm_add_epi8(_mm_add_epi8(v, _mm_slli_si128(v, 8)), left);
         _mm_storeu_si128((__m128i *)(void *)(p + i), v);
@@ -70,50 +88,74 @@ static void undo_left(const uint32_t *above, uint32_t count, uint32_t *p) {
     }
 }
 
+/*
+ * Means with the pixel to the left, which each pixel has to wait for. Its complement is kept, as a processor rounds
+ * means up: each is one step then, and to subtract from the complement of a guess adds to the guess.
+ */
+#define UNDO_MEAN(NAME, NOT_GUESS)                                                                                     \
+    static void NAME(const uint32_t *above, uint32_t count, uint32_t *p) {                                             \
+        __m128i left = not_of(one(p - 1));                                                                             \
+        for (uint32_t i = 0; i < count; ++i) {                                                                         \
+            const __m128i corner = not_of(one(above + i - 1));                                                         \
+            const __m128i top = not_of(one(above + i));                                                                \
+            const __m128i right = not_of(one(above + i + 1));                                                          \
+            (void)corner, (void)top, (void)right;                                                                      \
+            left = _mm_sub_epi8(NOT_GUESS, one(p + i));                                                                \
+            p[i] = (uint32_t)_mm_cvtsi128_si32(not_of(left));                                                          \
+        }                                                                                                              \
+    }
+
+UNDO_MEAN(undo_mean_left_right_top, not_mean(not_mean(left, right), top))
+UNDO_MEAN(undo_mean_left_corner, not_mean(left, corner))
+UNDO_MEAN(undo_mean_left_top, not_mean(left, top))
+UNDO_MEAN(undo_mean_all, not_mean(not_mean(left, corner), not_mean(top, right)))
+
+/* The others that look to the left. */
 #define UNDO_ONE(NAME, GUESS)                                                                                          \
     static void NAME(const uint32_t *above, uint32_t count, uint32_t *p) {                                             \
-        __m128i left = one((p - 1)[0]);                                                                                \
+        __m128i left = one(p - 1);                                                                                     \
         for (uint32_t i = 0; i < count; ++i) {                                                                         \
-            const __m128i top = one(above[i]);                                                                         \
-            left = _mm_add_epi8(one(p[i]), GUESS);                                                                     \
+            left = _mm_add_epi8(one(p + i), GUESS(left, one(above + i), one(above + i - 1)));                          \
             p[i] = (uint32_t)_mm_cvtsi128_si32(left);                                                                  \
         }                                                                                                              \
     }
 
+/* left + top - corner: at most one of the two differences is not 0. */
 static inline __m128i full_guess(__m128i left, __m128i top, __m128i corner) {
-    const __m128i zero = _mm_setzero_si128();
-    const __m128i sum = _mm_add_epi16(_mm_unpacklo_epi8(left, zero), _mm_unpacklo_epi8(top, zero));
-    const __m128i guess = _mm_sub_epi16(sum, _mm_unpacklo_epi8(corner, zero));
-    return _mm_packus_epi16(guess, guess);
+    return _mm_subs_epu8(_mm_adds_epu8(left, _mm_subs_epu8(top, corner)), _mm_subs_epu8(corner, top));
 }
 
+/* m + (m - corner) / 2 for the mean m, rounded towards m. */
 static inline __m128i half_guess(__m128i left, __m128i top, __m128i corner) {
-    const __m128i zero = _mm_setzero_si128();
-    const __m128i a = _mm_unpacklo_epi8(mean_of(left, top), zero);
-    __m128i d = _mm_sub_epi16(a, _mm_unpacklo_epi8(corner, zero));
-    d = _mm_srai_epi16(_mm_add_epi16(d, _mm_srli_epi16(d, 15)), 1);
-    const __m128i guess = _mm_add_epi16(a, d);
-    return _mm_packus_epi16(guess, guess);
+    const __m128i half = _mm_set1_epi8(127);
+    const __m128i m = not_of(not_mean(not_of(left), not_of(top)));
+    const __m128i more = _mm_and_si128(_mm_srli_epi16(_mm_subs_epu8(m, corner), 1), half);
+    const __m128i less = _mm_and_si128(_mm_srli_epi16(_mm_subs_epu8(corner, m), 1), half);
+    return _mm_subs_epu8(_mm_adds_epu8(m, more), less);
 }
 
 /* The one of left and top that is nearer to left + top - corner. */
 static inline __m128i nearer(__m128i left, __m128i top, __m128i corner) {
-    const __m128i zero = _mm_setzero_si128();
-    const __m128i to_left = _mm_sad_epu8(_mm_or_si128(_mm_subs_epu8(top, corner), _mm_subs_epu8(corner, top)), zero);
-    const __m128i to_top = _mm_sad_epu8(_mm_or_si128(_mm_subs_epu8(left, corner), _mm_subs_epu8(corner, left)), zero);
-    const __m128i takes_left = _mm_shuffle_epi32(_mm_cmplt_epi32(to_left, to_top), 0);
-    return _mm_or_si128(_mm_and_si128(takes_left, left), _mm_andnot_si128(takes_left, top));
+    const __m128i takes_left = _mm_cmplt_epi32(_mm_sad_epu8(top, corner), _mm_sad_epu8(left, corner));
+    return _mm_xor_si128(top, _mm_and_si128(takes_left, _mm_xor_si128(left, top)));
 }
 
-UNDO_ONE(undo_mean_left_right_top, mean_of(mean_of(left, one(above[i + 1U])), top))
-UNDO_ONE(undo_mean_left_corner, ((void)top, mean_of(left, one((above - 1)[i]))))
-UNDO_ONE(undo_mean_left_top, mean_of(left, top))
-UNDO_ONE(undo_mean_all, mean_of(mean_of(left, one((above - 1)[i])), mean_of(top, one(above[i + 1U]))))
-UNDO_ONE(undo_nearer, nearer(left, top, one((above - 1)[i])))
-UNDO_ONE(undo_full, full_guess(left, top, one((above - 1)[i])))
-UNDO_ONE(undo_half, half_guess(left, top, one((above - 1)[i])))
+UNDO_ONE(undo_nearer, nearer)
+UNDO_ONE(undo_full, full_guess)
+UNDO_ONE(undo_half, half_guess)
 
 #else
+
+#define UNDO(NAME, GUESS)                                                                                              \
+    static void NAME(const uint32_t *above, uint32_t count, uint32_t *p) {                                             \
+        for (uint32_t i = 0; i < count; ++i) {                                                                         \
+            p[i] = plus(p[i], GUESS);                                                                                  \
+        }                                                                                                              \
+    }
+
+static inline uint32_t mean(uint32_t a, uint32_t b) {
+    return (a & b) + (((a ^ b) & 0xFEFEFEFEU) >> 1U);
+}
 
 static inline int32_t part(uint32_t p, uint32_t shift) {
     return (int32_t)(p >> shift & 255U);
@@ -153,6 +195,11 @@ static uint32_t nearer(uint32_t left, uint32_t top, uint32_t corner) {
     return (apart(top, corner) < apart(left, corner)) ? left : top;
 }
 
+UNDO(undo_top, above[i])
+UNDO(undo_top_right, above[i + 1U])
+UNDO(undo_top_left, (above - 1)[i])
+UNDO(undo_mean_top_left, mean((above - 1)[i], above[i]))
+UNDO(undo_mean_top_right, mean(above[i], above[i + 1U]))
 UNDO(undo_left, ((void)above, (p - 1)[i]))
 UNDO(undo_mean_left_right_top, mean(mean((p - 1)[i], above[i + 1U]), above[i]))
 UNDO(undo_mean_left_corner, mean((p - 1)[i], (above - 1)[i]))
@@ -213,6 +260,48 @@ static void undo_guesses(const tab_change *c, uint32_t *above, uint32_t y, uint3
     memcpy(above, p, (size_t)c->width * sizeof *p);
 }
 
+#if TAB_X86
+/* The factors of a tile for red and blue by green, and for blue by red, each 8 times as large. */
+static inline void set_factors(uint32_t tile, __m128i *by_green, __m128i *by_red) {
+    const uint32_t red = (uint32_t)((int32_t)(int8_t)(tile & 255U) * 8) & 0xFFFFU;
+    const uint32_t blue = (uint32_t)((int32_t)(int8_t)(tile >> 8U & 255U) * 8) & 0xFFFFU;
+    *by_green = _mm_set1_epi32((int)(red << 16U | blue));
+    *by_red = _mm_set1_epi32((int)((uint32_t)((int32_t)(int8_t)(tile >> 16U & 255U) * 8) & 0xFFFFU));
+}
+
+/* A colour times 256 and a factor times 8 leave the product without its last 5 bits in the upper half. */
+static inline __m128i undo_cross_four(__m128i p, __m128i by_green, __m128i by_red) {
+    const __m128i colour = _mm_set1_epi32(0xFF00);
+    const __m128i green = _mm_and_si128(p, colour);
+    const __m128i both = _mm_mulhi_epi16(_mm_or_si128(green, _mm_slli_epi32(green, 16)), by_green);
+    p = _mm_add_epi8(p, _mm_and_si128(both, _mm_set1_epi32(0x00FF00FF)));
+    const __m128i red = _mm_and_si128(_mm_srli_epi32(p, 8), colour);
+    return _mm_add_epi8(p, _mm_and_si128(_mm_mulhi_epi16(red, by_red), _mm_set1_epi32(255)));
+}
+
+/* Tiles are whole fours of pixels, and there is room behind the last one. */
+static void undo_cross(const tab_change *c, uint32_t y, uint32_t *p) {
+    const uint32_t *tiles = c->data + (size_t)(y >> c->bits) * tiles_across(c);
+    for (uint32_t x = 0; x < c->width;) {
+        __m128i by_green;
+        __m128i by_red;
+        set_factors(tiles[x >> c->bits], &by_green, &by_red);
+        const uint32_t next = x + (1U << c->bits);
+        for (const uint32_t end = (next < c->width) ? next : c->width; x < end; x += 4U) {
+            _mm_storeu_si128((__m128i *)(void *)(p + x), undo_cross_four(four(p + x), by_green, by_red));
+        }
+    }
+}
+
+static void undo_green(uint32_t *p, uint32_t width) {
+    for (uint32_t x = 0; x < width; x += 4U) {
+        const __m128i v = four(p + x);
+        const __m128i green = _mm_srli_epi16(v, 8);
+        const __m128i both = _mm_shufflehi_epi16(_mm_shufflelo_epi16(green, 0xA0), 0xA0);
+        _mm_storeu_si128((__m128i *)(void *)(p + x), _mm_add_epi8(v, both));
+    }
+}
+#else
 static inline uint32_t part_of(int32_t factor, uint32_t colour) {
     return (uint32_t)((int32_t)(int8_t)factor * (int8_t)colour >> 5);
 }
@@ -238,6 +327,7 @@ static void undo_green(uint32_t *p, uint32_t width) {
         p[x] = (p[x] & 0xFF00FF00U) | (((p[x] & 0x00FF00FFU) + (green << 16U | green)) & 0x00FF00FFU);
     }
 }
+#endif
 
 static void undo_colours(const tab_change *c, uint32_t *p) {
     const uint32_t each = 8U >> c->bits;
