@@ -342,13 +342,12 @@ static TAB_INLINE tab_result read_pixels(tab_in *stream, const tab_stream *s, co
                         cache[slot_of(pixel, shift)] = stored;
                     }
                 } else {
-                    stored = cache[symbol - TAB_KEPT_CACHED];
-                    if (stored == 0U) { /* maybe a place that is still empty, which stands for black without alpha */
-                        if (least != 0U) {
-                            return TAB_UNFIT;
-                        }
-                        cache[0] = 0; /* where that black belongs */
+                    const uint32_t at = symbol - TAB_KEPT_CACHED;
+                    stored = cache[at];
+                    if (stored < least) { /* a place that is still empty stands for black without alpha */
+                        return TAB_UNFIT;
                     }
+                    cache[(stored != 0U) ? at : 0U] = stored; /* that black belongs into the first place */
                 }
                 memcpy(to, &stored, (is.bytes == 4U || end - to >= 4) ? 4 : 3);
                 to += is.bytes;
