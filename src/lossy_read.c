@@ -372,20 +372,25 @@ static uint32_t choose_threads(const job *j, uint32_t threads) {
 static tab_result prepare(job *j, uint32_t threads, size_t memory) {
     const size_t alpha = (!j->to->is_opaque && j->coded->alpha.at != NULL) ? (size_t)j->width * j->height : 0U;
     j->threads = choose_threads(j, threads);
-    j->bands = calloc(j->threads + 2U, sizeof *j->bands);
-    size_t size = SIZE_MAX;
-    for (; j->bands != NULL && size > memory; j->threads /= 2U) {
+    size_t size;
+    for (;; j->threads /= 2U) {
         j->band_count = j->threads + ((j->threads == 1U) ? 1U : 2U);
-        size = lay_out(j, NULL) + 63U + (j->threads + 2U) * sizeof *j->bands + alpha;
+        size = j->band_count * sizeof *j->bands;
+        if (size <= memory) {
+            j->bands = calloc(j->band_count, sizeof *j->bands);
+            if (j->bands == NULL) {
+                return TAB_NO_MEMORY;
+            }
+            size += lay_out(j, NULL) + 63U + alpha;
+        }
         if (size <= memory) {
             break;
         }
+        free(j->bands);
+        j->bands = NULL;
         if (j->threads == 1U) {
             return TAB_FULL;
         }
-    }
-    if (j->bands == NULL) {
-        return TAB_NO_MEMORY;
     }
     j->memory_left = memory - size;
     j->memory = calloc(1, lay_out(j, NULL) + 63U);
