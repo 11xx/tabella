@@ -102,7 +102,8 @@ static void guess_small(uint8_t *p, uint32_t mode) {
     }
 }
 
-/* One dimension of the cosine transform backwards, on every step-th number. All sums have 16 bits, as in the format. */
+/* One dimension of the cosine transform backwards, on every step-th number. Sums keep 16 bits. RFC 6386 only says so of
+ * what is stored, which is the same for all coefficients that come from pixels. */
 static void turn(const int16_t *in, uint32_t step, int16_t out[4]) {
     const int32_t a = in[0] + in[2U * step];
     const int32_t b = in[0] - in[2U * step];
