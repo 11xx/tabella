@@ -5,6 +5,7 @@ Public-domain C11 library that writes lossless WebP and reads lossless and lossy
 ## Rules that are easy to miss
 
 - `make -j8 check` is the gate. It needs libwebp and a C++ compiler, the library does not.
+- `make check-tool` checks the command line tool (`PAGELLA=../pagella` unless pagella is installed), `make check-install` the installation. The library must not need `tools/`.
 - A file must not depend on the number of threads, the processor or the compiler.
 - Copy no code from other codecs. Rivals are fetched for benchmarks and never stored here.
 - The writer is tuned on titellus's tuning pictures only (`score.py`). Its `check` pictures are for measuring, its `held` ones for releases.

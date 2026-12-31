@@ -63,3 +63,17 @@ One thread holds two rows of blocks at a time, several hold two more than there 
 - lets each request for memory fail in turn.
 
 All builds have to write the same bytes. `make fuzz` lets libFuzzer look for more, and `tests/second.sh` compares with FFmpeg's own decoder.
+
+The checks on GitHub run all this with gcc and clang on x86-64 and ARM, and the tests without sanitizers on 32-bit x86 and macOS. The sums that the random test prints have to be the same on all of them. Once a day the fuzzer goes on from what it found before.
+
+`make CC=aarch64-linux-gnu-gcc RUNNER=qemu-aarch64 test` runs the tests for another processor under an emulator. They also pass on s390x, where the highest byte of a number comes first, on ARMv7, with musl, and on Windows with MinGW.
+
+## The tool
+
+`tabella picture.png` (`tools/`) is a program of its own that uses the library like any other, and pagella for PNG.
+
+- A WebP file without a profile is sRGB. PNG files that say that they have other colours are refused, unless `-s` takes them for sRGB. The profile of a WebP file goes into the PNG file.
+- Exif and XMP go along in both directions. All else is dropped and named.
+- The new file is read and compared with the old pixels. It is written beside its place, read back from there, and renamed.
+
+`make check-tool` gives it files of both formats, damaged ones, odd names and folders that it may not write to, and compares with libwebp where that is installed.
