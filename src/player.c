@@ -143,7 +143,10 @@ static bool is_all(const tabella_player *p, tabella_rectangle r) {
     return r.width == p->file.width && r.height == p->file.height;
 }
 
-/* Brings the canvas to what is shown with the next frame. */
+/*
+ * Brings the canvas to what is shown with the next frame. RFC 9649 calls it a hint whether a lossless frame has alpha,
+ * but here a full frame without it is not blended, whatever its alpha is: so do libwebp and the browsers that use it.
+ */
 static tabella_status show(tabella_player *p, const tab_frame *f) {
     const tabella_rectangle r = {f->left, f->top, f->coded.width, f->coded.height};
     const bool is_alone = !p->has_begun || (is_all(p, r) && (!f->is_blended || !f->coded.has_alpha)) ||
