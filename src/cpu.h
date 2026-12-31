@@ -7,7 +7,9 @@
  * Vector code is compiled for its processor function by function, and chosen when the program runs. TAB_PLAIN leaves
  * all of it out, for tests.
  */
-#if !defined(TAB_PLAIN) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#if defined(_WIN32) && !defined(__clang__)
+#define TAB_X86 0 /* gcc keeps vectors of 32 bytes on a stack that Windows aligns to 16, and then expects 32 */
+#elif !defined(TAB_PLAIN) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #define TAB_X86 1
 /* What cannot be asked for is not used either: clang knows the name of lzcnt since version 19. */
 #if defined(__clang__) && (__clang_major__ < 19 || defined(__apple_build_version__))
