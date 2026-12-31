@@ -18,6 +18,7 @@
 
 enum {
     ROUNDS = 4,
+    PER_GROUP = 512, /* pixels and cached colours that make it worth beginning with one more group */
     SAMPLED = 2, /* one tile of so many counts in all rounds but the last */
     CHUNK = 512, /* tiles that a thread takes at a time */
     TURN = 80, /* what it costs that a tile is in another group than the one before, in 1/8 of a bit */
@@ -108,6 +109,21 @@ static void sort_task(void *context, uint32_t worker, uint32_t index) {
     }
 }
 
+/* With how many groups it is worth beginning. */
+static uint32_t most_groups(const sorting *s) {
+    uint64_t all = 0;
+    for (uint32_t f = 0; f < s->count; ++f) {
+        const uint16_t *n = s->traits[s->filled[f]].of;
+        for (uint32_t k = 0; k < 16U; ++k) {
+            all += n[k]; /* greens */
+        }
+        all += n[48];
+    }
+    const uint32_t most = (s->count < TAB_MOST_GROUPS) ? s->count : TAB_MOST_GROUPS;
+    const uint64_t worth = 3U + all / PER_GROUP;
+    return (worth < most) ? (uint32_t)worth : most;
+}
+
 uint32_t tab_groups_sort(tab_pool *pool, const tab_traits *traits, uint32_t tiles, uint8_t *group) {
     uint32_t *filled = malloc(tiles * sizeof *filled);
     if (filled == NULL) {
@@ -119,7 +135,7 @@ uint32_t tab_groups_sort(tab_pool *pool, const tab_traits *traits, uint32_t tile
             filled[s.count++] = t;
         }
     }
-    s.groups = (s.count < TAB_MOST_GROUPS) ? s.count : TAB_MOST_GROUPS;
+    s.groups = most_groups(&s);
     uint32_t sums[TAB_MOST_GROUPS][TAB_TRAITS] = {{0}};
     for (uint32_t g = 0; g < s.groups; ++g) { /* begin with tiles from all over the picture */
         const tab_traits *t = &traits[filled[(uint64_t)g * s.count / s.groups]];
