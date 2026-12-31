@@ -216,7 +216,8 @@ static void choose_cache(lesson *l, double header, tab_look *look) {
     for (uint32_t k = 0; k < l->sizes; ++k) {
         const double joined = cost_of_part(l, all, k, header);
         const double cost = (joined < costs[k]) ? joined : costs[k];
-        if (k == 0U || cost < look->bits) {
+        const double saved = (look->cache_bits == 0U && look->least_saved != 0U) ? look->bits / look->least_saved : 0.0;
+        if (k == 0U || cost + saved < look->bits) {
             look->bits = cost;
             look->cache_bits = STEP * k;
         }

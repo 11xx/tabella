@@ -15,6 +15,7 @@ enum {
     LEAST_EAGER = 8,
     MOST_EAGER = 32,
     PHOTO = 75, /* percent of tiles that are guessed, from which on copies are very rare */
+    SAVED = 200, /* a cache is to save one part in so many, as readers put copied pixels into it as well */
     LESSON = 1 << 15, /* pixels that are enough to learn from when there is only one way */
     CLEAR = 45, /* percent of tiles that are best guessed, from which on nothing else is tried */
     CLOSE = 30, /* percent of tiles by which the degrees of eagerness have to differ in a small picture */
@@ -206,8 +207,8 @@ static bool learn_from(tab_look *look, const tab_search *s, const tab_token *tok
 static bool learn_unchanged(subject *s) {
     const uint32_t most_cache = tab_most_cache_bits(s->v->size);
     way *ways = s->ways;
-    ways[AS_THEY_ARE].look = (tab_look){.most_cache = most_cache};
-    ways[LESS_GREEN].look = (tab_look){.most_cache = most_cache, .replace = replace_green};
+    ways[AS_THEY_ARE].look = (tab_look){.most_cache = most_cache, .least_saved = SAVED};
+    ways[LESS_GREEN].look = (tab_look){.most_cache = most_cache, .least_saved = SAVED, .replace = replace_green};
     ways[INDEXED].look = (tab_look){.replace = tab_palette_index, .context = s->colours};
     tab_out o = {0}; /* for the palette */
     tab_prices usual;

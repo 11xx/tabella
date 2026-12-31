@@ -34,6 +34,7 @@ void tab_prices_guess(tab_prices *p, uint32_t pixel, uint32_t cached, uint32_t l
 typedef struct tab_look {
     uint32_t (*replace)(const void *context, uint32_t pixel); /* null leaves pixels as they are */
     const void *context;
+    uint32_t least_saved; /* a cache is to save one part in so many, or 0 when any saving will do */
     uint32_t most_cache; /* the largest colour cache that may be chosen, in bits; 0 for none */
     uint32_t cache_bits; /* of the size that makes pixels cost least */
     tab_prices prices;
