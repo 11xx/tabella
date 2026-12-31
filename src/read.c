@@ -212,26 +212,19 @@ static tab_result read_stream(reader *r, tab_stream *s, uint32_t **tiles) {
     return result;
 }
 
-static uint32_t choose_threads(const tabella_options *options) {
-    return (options == NULL || options->threads == 0U) ? 2U : options->threads;
-}
-
-tabella_status tab_read_coded(const tab_coded *c, const tabella_options *options, const tab_target *t) {
-    if (c->is_lossy) {
-        return TABELLA_UNSUPPORTED;
-    }
+/* Reads all behind the header of a lossless picture. */
+static tab_result read_lossless(const uint8_t *data, size_t size, uint32_t threads, size_t memory,
+                                const tab_target *t) {
     reader *r = malloc(sizeof *r);
     if (r == NULL) {
-        return TABELLA_NO_MEMORY;
+        return TAB_FULL;
     }
-    const uint64_t usual = USUAL_MEMORY + (uint64_t)c->width * c->height * 16U;
-    const size_t memory = (options != NULL) ? options->memory : 0U;
-    r->memory = (memory != 0U) ? memory : (usual < SIZE_MAX) ? (size_t)usual : SIZE_MAX;
-    r->in = (tab_in){.next = c->pixels.at + HEADER, .end = c->pixels.at + c->pixels.size, .tail = r->tail};
+    r->memory = memory;
+    r->in = (tab_in){.next = data, .end = data + size, .tail = r->tail};
     r->changes = (tab_changes){0};
-    tab_stream s = {.width = c->width, .height = c->height};
+    tab_stream s = {.width = t->width, .height = t->height};
     uint32_t *tiles = NULL;
-    tab_result result = read_changes(r, &s.width, c->height);
+    tab_result result = read_changes(r, &s.width, t->height);
     if (result == TAB_FINE) {
         result = read_stream(r, &s, &tiles);
     }
@@ -243,7 +236,7 @@ tabella_status tab_read_coded(const tab_coded *c, const tabella_options *options
             .target = t,
             .cache = r->cache,
             .memory = r->memory,
-            .threads = choose_threads(options),
+            .threads = threads,
         };
         result = tab_read_rows(&rows);
     }
@@ -254,11 +247,30 @@ tabella_status tab_read_coded(const tab_coded *c, const tabella_options *options
     }
     free(r->changes.above);
     free(r);
+    return result;
+}
+
+tab_result tab_read_greens(const uint8_t *data, size_t size, uint32_t width, uint32_t height, size_t memory,
+                           uint8_t *out) {
+    const tab_target t = {.pixels = out, .stride = width, .width = width, .height = height, .bytes = 1};
+    return read_lossless(data, size, 1, memory, &t);
+}
+
+tabella_status tab_read_coded(const tab_coded *c, const tabella_options *options, const tab_target *t) {
+    if (c->is_lossy) {
+        return TABELLA_UNSUPPORTED;
+    }
+    const uint64_t usual = USUAL_MEMORY + (uint64_t)c->width * c->height * 16U;
+    const size_t limit = (options != NULL) ? options->memory : 0U;
+    const size_t memory = (limit != 0U) ? limit : (usual < SIZE_MAX) ? (size_t)usual : SIZE_MAX;
+    const uint32_t threads = (options != NULL) ? options->threads : 0U;
+    const tab_result result =
+        read_lossless(c->pixels.at + HEADER, c->pixels.size - HEADER, (threads != 0U) ? threads : 2U, memory, t);
     switch (result) {
     case TAB_FINE:
         return TABELLA_OK;
     case TAB_FULL:
-        return (memory != 0U) ? TABELLA_TOO_LARGE : TABELLA_NO_MEMORY;
+        return (limit != 0U) ? TABELLA_TOO_LARGE : TABELLA_NO_MEMORY;
     case TAB_BROKEN:
     case TAB_UNFIT:
         break;

@@ -21,13 +21,15 @@ const tab_paint tab_as_coded = {.is_coded = true, .bytes = 4, .red_at = 16, .gre
 
 /*
  * Whether pixels can be stored for good as soon as they are read, so that copies are made among stored ones. A cache
- * needs coded pixels, which have to follow from the stored ones; if alpha is lost, it has to be 255.
+ * needs coded pixels, which have to follow from the stored ones; if alpha is lost, it has to be 255. Nothing follows from
+ * green alone.
  */
 static bool is_direct(const tab_rows *r) {
     const tab_changes *c = r->changes;
     const bool has_cache = r->stream->cache_bits != 0U;
-    if (c->count > 1U || (c->count == 1U && c->at[0].kind != TAB_GREEN &&
-                          (c->at[0].kind != TAB_COLOURS || c->at[0].bits != 0U || has_cache))) {
+    if (r->target->bytes == 1U || c->count > 1U ||
+        (c->count == 1U && c->at[0].kind != TAB_GREEN &&
+         (c->at[0].kind != TAB_COLOURS || c->at[0].bits != 0U || has_cache))) {
         return false;
     }
     for (uint32_t i = 0; has_cache && r->target->is_opaque && i < r->stream->groups.count; ++i) {
@@ -132,13 +134,24 @@ typedef struct restoring {
     bool is_shared, is_over;
 } restoring;
 
+static void store_greens(const uint32_t *row, uint32_t width, uint8_t *out) {
+    for (uint32_t x = 0; x < width; ++x) {
+        out[x] = (uint8_t)(row[x] >> 8U);
+    }
+}
+
 static void restore_rows(restoring *o, uint32_t end) {
     const tab_target *t = o->r->target;
     const uint32_t width = o->r->stream->width;
     for (; o->y < end; ++o->y, o->coded += width) {
         memcpy(o->row, o->coded, (size_t)width * sizeof *o->row);
         tab_restore_row(o->r->changes, o->y, o->row);
-        tab_store_row(o->row, t->width, t->bytes, t->is_blue_first, t->is_opaque, t->pixels + o->y * t->stride);
+        uint8_t *out = t->pixels + o->y * t->stride;
+        if (t->bytes == 1U) {
+            store_greens(o->row, t->width, out);
+        } else {
+            tab_store_row(o->row, t->width, t->bytes, t->is_blue_first, t->is_opaque, out);
+        }
     }
 }
 
