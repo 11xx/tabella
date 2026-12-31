@@ -22,15 +22,14 @@ typedef struct tab_search {
 
 /* What is remembered of the pixels before some others: where keys were seen last, and recent colours. */
 typedef struct tab_memory {
-    uint32_t (*recent)[4]; /* half of them for short keys, half for long ones */
+    uint32_t (*recent)[4]; /* half of them for short keys, half for long ones, which noisy pictures have not */
     uint32_t *cache;
 } tab_memory;
 
-/* How many bytes the memory for a picture of so many pixels takes, and one in room of that size, as it is or
- * emptied. */
-size_t tab_memory_bytes(uint32_t size);
+/* How many bytes a memory takes, and one in room of that size, as it is or emptied. */
+size_t tab_memory_bytes(const tab_search *s);
 tab_memory tab_memory_in(void *room);
-tab_memory tab_memory_empty(void *room, uint32_t size);
+tab_memory tab_memory_empty(const tab_search *s, void *room);
 
 /* Puts pixels into an empty memory, but instead of colours the cache gets 1 and the pixels that they are of. */
 void tab_memory_trace(const tab_search *s, tab_memory m, uint32_t from, uint32_t to);

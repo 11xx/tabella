@@ -86,7 +86,7 @@ static_assert(sizeof(uint32_t[TAB_PRICED_GROUPS]) == sizeof(tab_traits), "they s
 
 /* The room of the memory of a batch. */
 static void *room_of(const writing *w, uint32_t batch) {
-    return w->memories + batch * tab_memory_bytes(w->s->size);
+    return w->memories + batch * tab_memory_bytes(w->s);
 }
 
 /* Empties the traits or costs of all tiles in a strip, which nobody else touches before. */
@@ -100,7 +100,7 @@ static void clear_tiles(const writing *w, const strip *s) {
 static void trace_task(void *context, uint32_t worker, uint32_t index) {
     const writing *w = context;
     (void)worker;
-    tab_memory_trace(w->s, tab_memory_empty(room_of(w, index + 1U), w->s->size), w->strips[w->batches[index]].from,
+    tab_memory_trace(w->s, tab_memory_empty(w->s, room_of(w, index + 1U)), w->strips[w->batches[index]].from,
                      w->strips[w->batches[index + 1U]].from);
 }
 
@@ -175,7 +175,7 @@ static bool find_in(const writing *w, tab_memory memory, void *nodes, strip *s) 
 static void find_task(void *context, uint32_t worker, uint32_t index) {
     writing *w = context;
     void *room = room_of(w, index);
-    const tab_memory memory = (index == 0U) ? tab_memory_empty(room, w->s->size) : tab_memory_in(room);
+    const tab_memory memory = (index == 0U) ? tab_memory_empty(w->s, room) : tab_memory_in(room);
     if (index != 0U) {
         tab_memory_begin(w->s, memory);
     }
@@ -379,7 +379,7 @@ static bool open_strips(writing *w, tab_pool *pool) {
     }
     divide(w);
     const size_t traits = w->tiles * sizeof *w->traits;
-    const size_t memories = w->batch_count * tab_memory_bytes(w->s->size);
+    const size_t memories = w->batch_count * tab_memory_bytes(w->s);
     const size_t nodes = w->worker_count * tab_nodes_bytes();
     const size_t tokens = ((size_t)w->s->size + (size_t)w->strip_count * AHEAD) * sizeof(tab_token);
     uint8_t *room = tab_large_open(traits + memories + nodes + (w->s->is_noisy ? tokens : 0U), &w->memory);
@@ -601,14 +601,14 @@ bool tab_write_picture(tab_pool *pool, tab_out *o, const tab_search *search) {
 }
 
 const tab_token *tab_search_all(const tab_search *search, uint32_t *count, void **memory) {
-    const size_t before = tab_memory_bytes(search->size);
+    const size_t before = tab_memory_bytes(search);
     const size_t nodes = tab_nodes_bytes();
     uint8_t *room = tab_large_open(before + nodes + ((size_t)search->size + 1U) * sizeof(tab_token), memory);
     if (room == NULL) {
         return NULL;
     }
     tab_token *tokens = (tab_token *)(void *)(room + before + nodes);
-    *count = tab_find(search, tab_memory_empty(room, search->size), (void *)(room + before), 0, search->size, tokens);
+    *count = tab_find(search, tab_memory_empty(search, room), (void *)(room + before), 0, search->size, tokens);
     return tokens;
 }
 

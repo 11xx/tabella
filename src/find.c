@@ -637,8 +637,13 @@ static uint32_t slot_bits_for(uint32_t size) {
     return bits;
 }
 
-size_t tab_memory_bytes(uint32_t size) {
-    return ((sizeof(uint32_t[WAYS]) << 1U) << slot_bits_for(size)) + (sizeof(uint32_t) << TAB_CACHE_BITS);
+/* For all keys. */
+static uint32_t slots_for(const tab_search *s) {
+    return (s->is_noisy ? 1U : 2U) << slot_bits_for(s->size);
+}
+
+size_t tab_memory_bytes(const tab_search *s) {
+    return slots_for(s) * sizeof(uint32_t[WAYS]) + (sizeof(uint32_t) << TAB_CACHE_BITS);
 }
 
 tab_memory tab_memory_in(void *room) {
@@ -646,8 +651,8 @@ tab_memory tab_memory_in(void *room) {
     return (tab_memory){.cache = cache, .recent = (uint32_t (*)[WAYS])(cache + ((size_t)1 << TAB_CACHE_BITS))};
 }
 
-tab_memory tab_memory_empty(void *room, uint32_t size) {
-    memset(room, 0, tab_memory_bytes(size));
+tab_memory tab_memory_empty(const tab_search *s, void *room) {
+    memset(room, 0, tab_memory_bytes(s));
     return tab_memory_in(room);
 }
 
@@ -675,7 +680,7 @@ void tab_memory_trace(const tab_search *s, tab_memory m, uint32_t from, uint32_t
 }
 
 void tab_memory_join(const tab_search *s, tab_memory m, tab_memory before, uint32_t part, uint32_t parts) {
-    const uint32_t slots = 2U << slot_bits_for(s->size);
+    const uint32_t slots = slots_for(s);
     const uint32_t from = slots / parts * part;
     const uint32_t to = (part + 1U == parts) ? slots : from + slots / parts;
     for (uint32_t slot = from; slot < to; ++slot) {
