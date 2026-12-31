@@ -12,7 +12,7 @@
 
 /* Bits that a code takes itself: with a single kind of symbol, or always, and for each one that occurs. */
 #define ONE_KIND 12.0F
-#define FOR_CODE 30.0F
+#define FOR_CODE 90.0F
 #define FOR_SYMBOL 6.0F
 #define UNSEEN 6.0F /* more than the least of those that a group has, for one that it has not */
 
