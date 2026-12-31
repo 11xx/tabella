@@ -172,7 +172,8 @@ static bool change_picture(tab_pool *pool, tab_out *o, subject *s, const way *w,
         break;
     }
     }
-    return tab_view_mark(to, pool);
+    tab_view_mark(to, pool);
+    return true;
 }
 
 /* How copies are looked for in a picture that has been changed. */
@@ -354,7 +355,8 @@ bool tab_write_body(tab_pool *pool, tab_out *o, tab_view *v) {
     tab_palette *colours = calloc(1, sizeof *colours);
     subject *subjects = calloc(2, sizeof *subjects);
     tab_view sample = {0};
-    bool is_fine = colours != NULL && subjects != NULL && tab_view_mark(v, pool) && tab_view_sample(v, pool, &sample);
+    tab_view_mark(v, pool);
+    bool is_fine = colours != NULL && subjects != NULL && tab_view_sample(v, pool, &sample);
     if (is_fine) {
         const bool has_palette = tab_palette_fill(colours, v->pixels, v->marks, v->size);
         for (uint32_t k = 0; k < 2U; ++k) {

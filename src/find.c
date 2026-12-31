@@ -637,79 +637,70 @@ static uint32_t slot_bits_for(uint32_t size) {
     return bits;
 }
 
-bool tab_memories_open(tab_memory *m, uint32_t count, uint32_t size) {
-    const size_t slots = (size_t)2 << slot_bits_for(size);
-    m[0].recent = calloc(count * slots, sizeof *m[0].recent);
-    m[0].cache = calloc((size_t)count << TAB_CACHE_BITS, sizeof *m[0].cache);
-    if (m[0].recent == NULL || m[0].cache == NULL) {
-        tab_memories_close(m);
-        return false;
-    }
-    for (uint32_t i = 1; i < count; ++i) {
-        m[i] = (tab_memory){m[0].recent + i * slots, m[0].cache + ((size_t)i << TAB_CACHE_BITS)};
-    }
-    return true;
+size_t tab_memory_bytes(uint32_t size) {
+    return ((sizeof(uint32_t[WAYS]) << 1U) << slot_bits_for(size)) + (sizeof(uint32_t) << TAB_CACHE_BITS);
 }
 
-void tab_memories_close(tab_memory *m) {
-    free(m[0].recent);
-    free(m[0].cache);
-    m[0] = (tab_memory){0};
+tab_memory tab_memory_in(void *room) {
+    uint32_t *cache = room;
+    return (tab_memory){.cache = cache, .recent = (uint32_t (*)[WAYS])(cache + ((size_t)1 << TAB_CACHE_BITS))};
 }
 
-struct tab_node *tab_nodes_open(void) {
-    return malloc(NODES * sizeof(tab_node));
+tab_memory tab_memory_empty(void *room, uint32_t size) {
+    memset(room, 0, tab_memory_bytes(size));
+    return tab_memory_in(room);
 }
 
-static ALWAYS finder finder_for(const tab_search *s, const tab_memory *m) {
+size_t tab_nodes_bytes(void) {
+    return NODES * sizeof(tab_node);
+}
+
+static ALWAYS finder finder_for(const tab_search *s, tab_memory m) {
     return (finder){
         .s = s,
         .p = s->pixels,
         .left = s->marks.left,
         .above = s->marks.above,
-        .recent = m->recent,
+        .recent = m.recent,
         .slot_shift = 32U - slot_bits_for(s->size),
-        .cache = m->cache,
+        .cache = m.cache,
         .keyed = (s->size > KEYED) ? s->size - KEYED : 0U,
         .rows = 1.0F / (float)s->width,
     };
 }
 
-void tab_memory_trace(const tab_search *s, const tab_memory *m, uint32_t from, uint32_t to) {
+void tab_memory_trace(const tab_search *s, tab_memory m, uint32_t from, uint32_t to) {
     finder f = finder_for(s, m);
     pass(&f, from, to, true);
 }
 
-void tab_memories_join(const tab_search *s, const tab_memory *m, uint32_t count, uint32_t part, uint32_t parts) {
+void tab_memory_join(const tab_search *s, tab_memory m, tab_memory before, uint32_t part, uint32_t parts) {
     const uint32_t slots = 2U << slot_bits_for(s->size);
     const uint32_t from = slots / parts * part;
     const uint32_t to = (part + 1U == parts) ? slots : from + slots / parts;
-    for (uint32_t i = 1; i < count; ++i) {
-        const uint32_t (*before)[WAYS] = (const uint32_t (*)[WAYS])m[i - 1U].recent;
-        for (uint32_t slot = from; slot < to; ++slot) {
-            uint32_t *now = m[i].recent[slot];
-            if (now[0] == 0U) {
-                memcpy(now, before[slot], sizeof before[slot]);
-                continue;
-            }
-            for (uint32_t k = 1, old = 0; k < WAYS; ++k) {
-                now[k] = (now[k] != 0U) ? now[k] : before[slot][old++];
-            }
+    for (uint32_t slot = from; slot < to; ++slot) {
+        uint32_t *now = m.recent[slot];
+        if (now[0] == 0U) {
+            memcpy(now, before.recent[slot], sizeof before.recent[slot]);
+            continue;
         }
-        for (uint32_t place = 0; part == 0U && place < 1U << TAB_CACHE_BITS; ++place) {
-            m[i].cache[place] = (m[i].cache[place] != 0U) ? m[i].cache[place] : m[i - 1U].cache[place];
+        for (uint32_t k = 1, old = 0; k < WAYS; ++k) {
+            now[k] = (now[k] != 0U) ? now[k] : before.recent[slot][old++];
         }
+    }
+    for (uint32_t place = 0; part == 0U && place < 1U << TAB_CACHE_BITS; ++place) {
+        m.cache[place] = (m.cache[place] != 0U) ? m.cache[place] : before.cache[place];
     }
 }
 
-void tab_memory_begin(const tab_search *s, const tab_memory *m) {
+void tab_memory_begin(const tab_search *s, tab_memory m) {
     for (uint32_t place = 0; place < 1U << TAB_CACHE_BITS; ++place) {
-        m->cache[place] = (m->cache[place] != 0U) ? s->pixels[m->cache[place] - 1U] : 0U;
+        m.cache[place] = (m.cache[place] != 0U) ? s->pixels[m.cache[place] - 1U] : 0U;
     }
 }
 
 /* Sets the search up and does it. */
-static ALWAYS uint32_t search(const tab_search *s, const tab_memory *m, tab_node *nodes, uint32_t from, uint32_t to,
+static ALWAYS uint32_t search(const tab_search *s, tab_memory m, tab_node *nodes, uint32_t from, uint32_t to,
                               tab_token *out, bool is_quick) {
     finder f = finder_for(s, m);
     f.nodes = nodes;
@@ -729,13 +720,13 @@ static ALWAYS uint32_t search(const tab_search *s, const tab_memory *m, tab_node
 }
 
 #if TAB_VECTORS
-static TAB_AVX2 uint32_t search_quickly(const tab_search *s, const tab_memory *m, tab_node *nodes, uint32_t from,
-                                        uint32_t to, tab_token *out) {
+static TAB_AVX2 uint32_t search_quickly(const tab_search *s, tab_memory m, tab_node *nodes, uint32_t from, uint32_t to,
+                                        tab_token *out) {
     return search(s, m, nodes, from, to, out, true);
 }
 #endif
 
-uint32_t tab_find(const tab_search *s, const tab_memory *m, struct tab_node *nodes, uint32_t from, uint32_t to,
+uint32_t tab_find(const tab_search *s, tab_memory m, struct tab_node *nodes, uint32_t from, uint32_t to,
                   tab_token *out) {
 #if TAB_VECTORS
     if (tab_cpu_has_vectors()) {

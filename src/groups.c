@@ -296,11 +296,9 @@ void tab_groups_price(const tab_counts *c, uint32_t groups, uint32_t greens, tab
     }
 }
 
-bool tab_groups_assign(const uint32_t (*costs)[TAB_PRICED_GROUPS], uint32_t tiles, uint32_t groups, uint8_t *group) {
-    uint8_t (*from)[TAB_PRICED_GROUPS] = malloc(tiles * sizeof *from);
-    if (from == NULL) {
-        return false;
-    }
+void tab_groups_assign(uint32_t (*costs)[TAB_PRICED_GROUPS], uint32_t tiles, uint32_t groups, uint8_t *group) {
+    uint32_t (*from)[TAB_PRICED_GROUPS] =
+        costs; /* the group of the tile before, in the place of a cost that is known */
     uint32_t sum[TAB_PRICED_GROUPS] = {0};
     for (uint32_t t = 0; t < tiles; ++t) {
         uint32_t best = 0;
@@ -310,8 +308,8 @@ bool tab_groups_assign(const uint32_t (*costs)[TAB_PRICED_GROUPS], uint32_t tile
         const uint32_t least = sum[best];
         for (uint32_t g = 0; g < groups; ++g) {
             const bool turns = sum[g] - least > TURN;
-            from[t][g] = (uint8_t)(turns ? best : g);
             sum[g] = (turns ? TURN : sum[g] - least) + costs[t][g];
+            from[t][g] = turns ? best : g;
         }
     }
     uint32_t g = 0;
@@ -322,6 +320,4 @@ bool tab_groups_assign(const uint32_t (*costs)[TAB_PRICED_GROUPS], uint32_t tile
         group[t] = (uint8_t)g;
         g = from[t][g];
     }
-    free(from);
-    return true;
 }

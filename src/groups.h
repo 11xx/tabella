@@ -33,8 +33,11 @@ typedef struct tab_group_prices {
 
 void tab_groups_price(const tab_counts *c, uint32_t groups, uint32_t greens, tab_group_prices *prices);
 
-/* Gives each tile the group that is best for all of them in a row, from what each would cost in every group. */
-bool tab_groups_assign(const uint32_t (*costs)[TAB_PRICED_GROUPS], uint32_t tiles, uint32_t groups, uint8_t *group);
+/*
+ * Gives each tile the group that is best for all of them in a row, from what each would cost in every group. Costs are
+ * written over.
+ */
+void tab_groups_assign(uint32_t (*costs)[TAB_PRICED_GROUPS], uint32_t tiles, uint32_t groups, uint8_t *group);
 
 bool tab_traits_are_empty(const tab_traits *t);
 

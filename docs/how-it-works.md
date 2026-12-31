@@ -13,6 +13,8 @@ libwebp tries many ways to code a picture and looks at every pixel in each. This
 
 Copies are searched in strips of 128 Ki pixels, or a 64th of a larger picture, each of which may look back into the ones before. The strips are the same for any number of threads, and so is the file. Each thread takes some strips that follow each other, and first finds out what all before them left behind. (`stream_out.c`)
 
+In a new process, the system has to find memory for each page that is touched for the first time, which takes about as long as reading 10 kB. So the writer takes few large blocks, which lie so that they can have large pages, and uses them again: the prices of tiles stand where their traits were, and the bits of a strip where its tokens were. (`fresh.c`)
+
 ## Animations
 
 A frame of a WebP animation is a picture of its own that covers a rectangle of the canvas. It cannot copy from the frame before, so all that can be saved is what a frame need not say. (`animation_out.c`, `changes.c`)

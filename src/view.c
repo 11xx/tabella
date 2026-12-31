@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "fresh.h"
+
 enum {
     SMALL = 1 << 16, /* pixels of a picture that needs no sample */
     PARTS = 8, /* of a sample */
@@ -17,30 +19,25 @@ typedef struct part {
 
 bool tab_view_open(tab_view *v, uint32_t width, uint32_t height) {
     *v = (tab_view){.width = width, .height = height, .size = width * height};
-    v->memory = malloc(((size_t)v->size + 2U * TAB_SPARE) * sizeof *v->memory);
-    if (v->memory == NULL) {
-        return false;
-    }
-    memset(v->memory, 0, TAB_SPARE * sizeof *v->memory);
-    memset(v->memory + TAB_SPARE + v->size, 0, TAB_SPARE * sizeof *v->memory);
-    v->pixels = v->memory + TAB_SPARE;
-    return true;
-}
-
-bool tab_view_mark(tab_view *v, tab_pool *pool) {
-    const uint32_t words = tab_marks_words(v->size);
-    v->marks.left = malloc((size_t)words * 2U * sizeof *v->marks.left);
+    const size_t words = tab_marks_words(v->size);
+    const size_t pixels = (size_t)v->size + 2U * TAB_SPARE;
+    v->marks.left = tab_large_open(2U * words * sizeof(uint64_t) + pixels * sizeof(uint32_t), &v->memory);
     if (v->marks.left == NULL) {
         return false;
     }
     v->marks.above = v->marks.left + words;
-    tab_mark(pool, v->pixels, v->width, v->height, v->marks);
+    v->pixels = (uint32_t *)(void *)(v->marks.above + words) + TAB_SPARE;
+    memset(v->pixels - TAB_SPARE, 0, TAB_SPARE * sizeof *v->pixels);
+    memset(v->pixels + v->size, 0, TAB_SPARE * sizeof *v->pixels);
     return true;
+}
+
+void tab_view_mark(tab_view *v, tab_pool *pool) {
+    tab_mark(pool, v->pixels, v->width, v->height, v->marks);
 }
 
 void tab_view_close(tab_view *v) {
     free(v->memory);
-    free(v->marks.left);
     *v = (tab_view){0};
 }
 
@@ -95,5 +92,6 @@ bool tab_view_sample(const tab_view *v, tab_pool *pool, tab_view *sample) {
         }
     }
     free(parts);
-    return tab_view_mark(sample, pool);
+    tab_view_mark(sample, pool);
+    return true;
 }

@@ -26,30 +26,34 @@ typedef struct tab_memory {
     uint32_t *cache;
 } tab_memory;
 
-/* Opens count empty memories for a picture of so many pixels. The first one has the room of all. False without room. */
-bool tab_memories_open(tab_memory *m, uint32_t count, uint32_t size);
-void tab_memories_close(tab_memory *m);
+/* How many bytes the memory for a picture of so many pixels takes, and one in room of that size, as it is or
+ * emptied. */
+size_t tab_memory_bytes(uint32_t size);
+tab_memory tab_memory_in(void *room);
+tab_memory tab_memory_empty(void *room, uint32_t size);
 
 /* Puts pixels into an empty memory, but instead of colours the cache gets 1 and the pixels that they are of. */
-void tab_memory_trace(const tab_search *s, const tab_memory *m, uint32_t from, uint32_t to);
+void tab_memory_trace(const tab_search *s, tab_memory m, uint32_t from, uint32_t to);
 
 /*
- * Adds to each memory but the first what the one before it has, where each was filled by tab_memory_trace with the
- * pixels behind those of the one before. This is one of some parts of that work, which threads can do at one time.
+ * Adds to a memory what the one before it has, where each was filled by tab_memory_trace, this one with pixels that
+ * follow on those of the other. This is one of some parts of that work, which threads can do at one time.
  */
-void tab_memories_join(const tab_search *s, const tab_memory *m, uint32_t count, uint32_t part, uint32_t parts);
+void tab_memory_join(const tab_search *s, tab_memory m, tab_memory before, uint32_t part, uint32_t parts);
 
 /* Gives the cache its colours after that. */
-void tab_memory_begin(const tab_search *s, const tab_memory *m);
+void tab_memory_begin(const tab_search *s, tab_memory m);
 
-/* Room that a search works in, for free, or null. */
-struct tab_node *tab_nodes_open(void);
+struct tab_node;
+
+/* Bytes of room that a search works in. */
+size_t tab_nodes_bytes(void);
 
 /*
  * Finds the cheapest tokens for the pixels from from up to to, about, and returns how many. Memory has to hold all that
  * is before, and holds these pixels as well then. out has room for one token for each pixel.
  */
-uint32_t tab_find(const tab_search *s, const tab_memory *m, struct tab_node *nodes, uint32_t from, uint32_t to,
+uint32_t tab_find(const tab_search *s, tab_memory m, struct tab_node *nodes, uint32_t from, uint32_t to,
                   tab_token *out);
 
 #endif

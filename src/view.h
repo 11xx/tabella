@@ -13,17 +13,16 @@ enum {
 
 /* A picture in memory with its marks. Pixels have alpha at the top, then red, green and blue. */
 typedef struct tab_view {
-    uint32_t *memory; /* TAB_SPARE, the pixels, TAB_SPARE */
-    uint32_t *pixels;
+    void *memory;
+    uint32_t *pixels; /* with TAB_SPARE before and behind them */
     uint32_t width, height, size;
-    tab_marks marks;
+    tab_marks marks; /* unknown until they are looked for */
 } tab_view;
 
-/* Room for a picture, without marks. The caller closes it in any case. False without memory. */
+/* Room for a picture and its marks. The caller closes it in any case. False without memory. */
 bool tab_view_open(tab_view *v, uint32_t width, uint32_t height);
 
-/* Finds the marks of the pixels. False without memory. */
-bool tab_view_mark(tab_view *v, tab_pool *pool);
+void tab_view_mark(tab_view *v, tab_pool *pool);
 
 void tab_view_close(tab_view *v);
 
