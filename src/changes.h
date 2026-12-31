@@ -12,7 +12,7 @@ typedef struct tab_change_box {
     bool has_holes; /* some new pixels are not opaque, so that they cannot be laid over old ones */
 } tab_change_box;
 
-/* Compares two pictures of the same size. */
+/* Compares two pictures of the same size. Pixels lie here as bytes of blue, green, red and alpha on all machines. */
 tab_change_box tab_find_changes(tab_pool *pool, const uint32_t *now, const uint32_t *before, uint32_t width,
                                 uint32_t height);
 

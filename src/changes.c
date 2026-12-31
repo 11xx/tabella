@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "little.h"
+
 enum {
     BAND = 16, /* rows that a thread takes at a time */
     MOST_BANDS = (TABELLA_MOST_SIDE + BAND - 1) / BAND,
@@ -44,7 +46,7 @@ static void compare_task(void *context, uint32_t worker, uint32_t index) {
         e.top = (y < e.top) ? y : e.top;
         e.bottom = y + 1U;
         for (uint32_t x = first; x < last && !e.has_holes; ++x) {
-            e.has_holes = n[x] != b[x] && n[x] >> 24U != 255U;
+            e.has_holes = n[x] != b[x] && tab_little32(n[x]) >> 24U != 255U;
         }
     }
     c->bands[index] = e;

@@ -27,6 +27,12 @@ typedef struct film {
     uint8_t *pictures[MOST_PICTURES]; /* red, green, blue and alpha */
 } film;
 
+static void put_colour(uint8_t *to, uint32_t colour) {
+    for (uint32_t k = 0; k < 4U; ++k) {
+        to[k] = (uint8_t)(colour >> (8U * k));
+    }
+}
+
 static uint32_t any_colour(const film *f) {
     const uint32_t alpha = (f->kind == 0U) ? 255U : (f->kind == 1U) ? (any(2) != 0U ? 255U : 0U) : any(256);
     return alpha << 24U | (any(5) * 60U) << 16U | (any(5) * 60U) << 8U | (alpha != 0U || any(4) == 0U ? any(256) : 0U);
@@ -49,7 +55,7 @@ static void change(const film *f, uint8_t *p) {
             if (what == 1U && y + 1U < f->height) {
                 memcpy(to, to + (size_t)f->width * 4U, 4);
             } else if (what != 2U || any(6) == 0U) {
-                memcpy(to, &colour, 4);
+                put_colour(to, colour);
             }
         }
     }
@@ -71,7 +77,7 @@ static void draw(film *f) {
         } else {
             const uint32_t colour = any_colour(f);
             for (size_t k = 0; k < size; k += 4U) {
-                memcpy(f->pictures[0] + k, &colour, 4);
+                put_colour(f->pictures[0] + k, colour);
             }
         }
         for (uint32_t n = any(4); n > 0U; --n) {

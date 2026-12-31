@@ -3,6 +3,7 @@
 
 #include "changes.h"
 #include "container_out.h"
+#include "little.h"
 #include "write.h"
 
 enum {
@@ -22,7 +23,7 @@ struct tabella_animation_writer {
     tabella_extras extras; /* what comes behind the frames, in memory of its own */
     uint8_t *notes;
     tab_pool *pool;
-    uint32_t *shown; /* the picture before */
+    uint32_t *shown; /* the picture before; both as bytes of blue, green, red and alpha */
     uint32_t *next;
     uint32_t *part; /* of a picture, as it is written */
     tab_out out;
@@ -238,12 +239,14 @@ tabella_status tabella_animation_writer_add(tabella_animation_writer *w, const t
         return TABELLA_BAD_ARGUMENT;
     }
     (void)tab_take_pixels(w->pool, picture, w->next);
+    tab_little_pixels(w->next, (size_t)picture->width * picture->height);
     write_next(w);
     add_time(w, milliseconds);
     uint32_t *shown = w->next;
     w->next = w->shown;
     w->shown = shown;
-    if (w->out.has_failed || tab_out_size(&w->out) > MOST_FILE) {
+    const uint64_t size = tab_out_size(&w->out); /* never so large on machines of 32 bits */
+    if (w->out.has_failed || size > MOST_FILE) {
         w->status = w->out.has_failed ? TABELLA_NO_MEMORY : TABELLA_TOO_LARGE;
     }
     return w->status;

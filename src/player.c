@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "little.h"
 #include "read.h"
 #include "restore.h"
 
@@ -171,6 +172,9 @@ static tabella_status show(tabella_player *p, const tab_frame *f) {
         t.stride = (size_t)p->file.width * sizeof *p->canvas;
     }
     const tabella_status status = tab_read_coded(&f->coded, &p->options, &t);
+    for (uint32_t y = 0; y < r.height; ++y) {
+        tab_little_pixels(is_over ? p->over + (size_t)y * r.width : canvas_at(p, r.left, r.top + y), r.width);
+    }
     if (status == TABELLA_OK && is_over) {
         lay_frame_over(p, r);
     }
