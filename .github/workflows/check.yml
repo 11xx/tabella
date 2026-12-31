@@ -38,7 +38,7 @@ jobs:
           path: pagella
           persist-credentials: false
       - run: make -C pagella -j4 CC="$CC"
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libwebp-dev webp
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libclang-rt-18-dev libwebp-dev webp
       # The thread sanitizer of older compilers does not find its place in memory otherwise.
       - run: sudo sysctl vm.mmap_rnd_bits=28
       - run: make -j4 CC="$CC" check
@@ -117,7 +117,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libwebp-dev
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libclang-rt-18-dev libwebp-dev
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/fuzz/corpus
