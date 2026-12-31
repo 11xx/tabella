@@ -1,0 +1,136 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # All builds of the gate, by two compilers on two kinds of processor.
+  gate:
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        cc: [gcc, clang]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 11xx/pagella
+          path: pagella
+          persist-credentials: false
+      - run: make -C pagella -j4 CC="$CC"
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libwebp-dev webp
+      # The thread sanitizer of older compilers does not find its place in memory otherwise.
+      - run: sudo sysctl vm.mmap_rnd_bits=28
+      - run: make -j4 CC="$CC" check
+      - run: make CC="$CC" PAGELLA=pagella check-tool
+      - run: make CC="$CC" check-install
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sums-${{ matrix.os }}-${{ matrix.cc }}
+          path: build/strict/random.txt
+
+  # Pointers of 32 bits, on the processor whose old arithmetic keeps more digits than others.
+  narrow:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-multilib libwebp-dev:i386
+      - run: make -j4 CC="gcc -m32" WERROR=-Werror test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sums-narrow
+          path: build/random.txt
+
+  macos:
+    if: github.event_name != 'schedule'
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      CC: clang
+      CPATH: /opt/homebrew/include
+      LIBRARY_PATH: /opt/homebrew/lib
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 11xx/pagella
+          path: pagella
+          persist-credentials: false
+      - run: make -C pagella -j4 CC="$CC"
+      - run: brew install webp
+      - run: make -j3 test
+      - run: make PAGELLA=pagella check-tool
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sums-macos
+          path: build/random.txt
+
+  # Every machine has to write the same files.
+  same-files:
+    needs: [gate, narrow, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: sums
+      - run: |
+          grep -r . sums
+          test "$(find sums -name random.txt | wc -l)" -eq 6
+          test "$(find sums -name random.txt -exec tail -qn 1 {} + | sort -u | wc -l)" -eq 1
+
+  # Goes on every day from what the days before have found.
+  fuzz:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libwebp-dev
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/fuzz/corpus
+          key: corpus-${{ github.run_id }}
+          restore-keys: corpus-
+      - run: make fuzz FUZZ_SECONDS=300
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: found
+          path: |
+            build/fuzz/crash-*
+            build/fuzz/timeout-*
+            build/fuzz/oom-*
+            build/fuzz/leak-*
+          if-no-files-found: ignore
