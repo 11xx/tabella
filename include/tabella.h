@@ -11,15 +11,16 @@
  * Unless a comment says otherwise, pointers are not null and are used only during the call that they are passed to. A
  * function that fails leaves its results as they were, all but the pixels of a picture that it was reading. There is no
  * global state: any number of threads may use the library at once, each with its own arguments. Rows go from top to
- * bottom, each one stride bytes behind the one before. A stride is at least the bytes of the pixels in a row.
+ * bottom, each one stride bytes behind the one before. A stride is at least the bytes of the pixels in a row. Pixels
+ * take a stride for each row but the last, and for that one only the bytes of its pixels.
  */
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /*
- * The longest sides. Lossless pictures in files of others can be one pixel longer than what this library writes, so take
- * the size of memory for reading from tabella_read_info.
+ * The longest sides. Lossless pictures of others can be one pixel longer than what this library writes: take the size
+ * of memory for reading from tabella_read_info.
  */
 #define TABELLA_MOST_SIDE_WRITTEN 16383
 #define TABELLA_MOST_SIDE_READ 16384
@@ -37,7 +38,10 @@ typedef enum tabella_status {
 /* A short English sentence. */
 const char *tabella_status_text(tabella_status status);
 
-/* The bytes of a pixel in the order in which they stand in memory. The byte X is ignored, or written as 255. */
+/*
+ * The bytes of a pixel in the order in which they stand in memory. The byte X is ignored, or written as 255. Alpha is
+ * straight, for writing and for reading: the colours beside it have not been multiplied by it.
+ */
 typedef enum tabella_layout {
     TABELLA_RGB = 0,
     TABELLA_RGBA,
@@ -72,9 +76,9 @@ typedef struct tabella_extras {
 typedef struct tabella_options {
     uint32_t threads; /* at most this many, with the calling one; 0 chooses. Files and pixels do not depend on it. */
     /*
-     * Most bytes that reading may take beside file, pixels and what threads need for themselves. What a file says beside
-     * its pixels counts, too. 0 stands for 256 MiB and 16 bytes for each pixel, or 24 for a player. A file that needs
-     * more is TABELLA_TOO_LARGE, and nothing beyond the limit is asked for.
+     * Most bytes that reading may take beside file, pixels and what threads need for themselves, or all that
+     * tabella_read_extras may take. 0 stands for 256 MiB and 16 bytes for each pixel, or 24 for a player. A file that
+     * needs more is TABELLA_TOO_LARGE, and nothing beyond the limit is asked for.
      */
     size_t memory;
     const tabella_extras *extras; /* for writing, or null */
@@ -88,7 +92,11 @@ tabella_status tabella_write(const tabella_picture *picture, const tabella_optio
 typedef struct tabella_info {
     uint32_t width;
     uint32_t height;
-    bool has_alpha; /* as the file says; it may still be 255 everywhere */
+    /*
+     * As the file says. Alpha may still be 255 everywhere. Animations are also clear where none of their frames has
+     * been, whatever this says.
+     */
+    bool has_alpha;
     bool is_lossy; /* the pixels, or those of any frame, are only close to what the file was made from */
     bool has_profile; /* the file holds an ICC profile, which says what the colours mean */
     bool can_read; /* false for an animation with a side above TABELLA_MOST_SIDE_READ, which is TABELLA_TOO_LARGE */
@@ -103,8 +111,8 @@ tabella_status tabella_read_info(const uint8_t *file, size_t size, tabella_info 
 
 /*
  * Reads a picture, or the first of an animation, into the caller's memory with the size that tabella_read_info gives.
- * Alpha is left out of layouts without it. The pixels are exact, for lossy files those of libwebp. They are
- * undefined when reading fails.
+ * Layouts without alpha get the colours as they are, laid over nothing. What no frame covers is black, with an alpha of
+ * 0. The pixels are exact, for lossy files those of libwebp. They are undefined when reading fails.
  */
 tabella_status tabella_read(const uint8_t *file, size_t size, const tabella_options *options, tabella_layout layout,
                             uint8_t *pixels, size_t stride);
