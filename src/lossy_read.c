@@ -420,7 +420,9 @@ static tab_result read_rows(job *j) {
     return (tab_result)atomic_load(&j->result);
 }
 
-tab_result tab_lossy_read(const tab_coded *c, const tab_target *target, uint32_t threads, size_t memory) {
+/* Says in *used how many threads there were. */
+static tab_result read_with(const tab_coded *c, const tab_target *target, uint32_t threads, size_t memory,
+                            uint32_t *used) {
     if (memory < sizeof(job)) {
         return TAB_FULL;
     }
@@ -440,6 +442,7 @@ tab_result tab_lossy_read(const tab_coded *c, const tab_target *target, uint32_t
         j->strides[0] = (size_t)j->head.across * 16U + 2U * PAD;
         j->strides[1] = j->strides[2] = ((size_t)j->head.across * 8U + 2U * PAD + 31U) & ~(size_t)31U;
         result = prepare(j, threads, memory - sizeof *j);
+        *used = j->threads;
         if (result == TAB_FINE) {
             result = read_rows(j);
         }
@@ -451,4 +454,11 @@ tab_result tab_lossy_read(const tab_coded *c, const tab_target *target, uint32_t
     free(j->bands);
     free(j);
     return result;
+}
+
+tab_result tab_lossy_read(const tab_coded *c, const tab_target *target, uint32_t threads, size_t memory) {
+    uint32_t used = 1;
+    const tab_result result = read_with(c, target, threads, memory, &used);
+    /* The rows of many threads may have left too little for the coded alpha, whose needs only show on the way. */
+    return (result == TAB_FULL && used > 1U) ? read_with(c, target, 1, memory, &used) : result;
 }

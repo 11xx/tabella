@@ -131,7 +131,7 @@ static void keep(const char *folder, uint32_t n, const uint8_t *file, size_t siz
     CHECK(f != NULL && fwrite(file, 1, size, f) == size && fclose(f) == 0);
 }
 
-/* A lossy picture with coded alpha never takes more memory than the limit says. */
+/* A lossy picture with coded alpha is read with one thread or with many, or needs more memory than the limit with both. */
 static void read_lossy(uint32_t width, uint32_t height) {
     WebPConfig config;
     WebPPicture picture;
@@ -154,14 +154,14 @@ static void read_lossy(uint32_t width, uint32_t height) {
     bool was_read = false;
     for (size_t memory = 1000; !was_read || memory < (size_t)width * height + 80U * step;) {
         tabella_status status[2];
-        for (uint32_t many = 0; many < 1U; ++many) {
+        for (uint32_t many = 0; many < 2U; ++many) {
             const tabella_options options = {.threads = many * 7U + 1U, .memory = memory};
             const size_t before = taken;
             most_taken = before;
             status[many] = tabella_read(to.mem, to.size, &options, TABELLA_RGBA, p, (size_t)width * 4U);
             CHECK(taken == before && (many != 0U || most_taken - before <= memory));
         }
-        CHECK((status[0] == TABELLA_OK || status[0] == TABELLA_TOO_LARGE));
+        CHECK(status[0] == status[1] && (status[0] == TABELLA_OK || status[0] == TABELLA_TOO_LARGE));
         CHECK(!was_read || status[0] == TABELLA_OK);
         was_read = status[0] == TABELLA_OK;
         memory += (memory < step) ? 100U : step;
