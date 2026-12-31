@@ -3,11 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "cpu.h"
-
-#if TAB_X86
-#include <immintrin.h>
-#endif
+#include "vectors.h"
 
 /* Plain code smooths pixel by pixel, as the format says it. */
 typedef enum edge_kind {
@@ -95,7 +91,7 @@ static void smooth_plainly(const tab_lossy_planes *p, const tab_lossy_limits *li
     }
 }
 
-#if TAB_X86
+#if TAB_VECTORS
 
 /* What decides about an edge, in each byte. */
 typedef struct rules {
@@ -341,8 +337,8 @@ static void copy_plane(const uint8_t *from, uint8_t *to, size_t stride, uint32_t
 
 void tab_lossy_finish(const uint8_t work[TAB_WORK_SIZE], const tab_lossy_planes *to, const tab_lossy_limits *limits,
                       bool is_simple, bool has_inner, bool has_above, bool has_left) {
-#if TAB_X86
-    if (limits->outer != 0U && !is_simple && tab_cpu_has_avx2()) {
+#if TAB_VECTORS
+    if (limits->outer != 0U && !is_simple && tab_cpu_has_vectors()) {
         finish_quickly(work, to, limits, has_inner, has_above, has_left);
         return;
     }

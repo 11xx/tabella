@@ -21,6 +21,15 @@
 #define TAB_X86 0
 #endif
 
+/* Every 64-bit ARM has NEON, so that there is nothing to choose. */
+#if !defined(TAB_PLAIN) && defined(__aarch64__) && defined(__ARM_NEON) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define TAB_ARM 1
+#define TAB_AVX2
+#else
+#define TAB_ARM 0
+#endif
+#define TAB_VECTORS (TAB_X86 || TAB_ARM) /* code that vectors.h makes fit for both */
+
 static inline bool tab_cpu_has_avx2(void) {
 #if TAB_X86
     return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("bmi") && __builtin_cpu_supports("bmi2") &&
@@ -28,6 +37,11 @@ static inline bool tab_cpu_has_avx2(void) {
 #else
     return false;
 #endif
+}
+
+/* Whether code under TAB_VECTORS runs here. */
+static inline bool tab_cpu_has_vectors(void) {
+    return TAB_ARM || tab_cpu_has_avx2();
 }
 
 #endif

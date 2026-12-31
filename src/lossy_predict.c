@@ -1,10 +1,6 @@
 #include "lossy_predict.h"
 
-#include "cpu.h"
-
-#if TAB_X86
-#include <immintrin.h>
-#endif
+#include "vectors.h"
 
 enum {
     S = TAB_WORK_STRIDE,
@@ -159,7 +155,7 @@ static void rebuild_plainly(uint8_t *work, const tab_lossy_block *m, int16_t *in
     }
 }
 
-#if TAB_X86
+#if TAB_VECTORS
 
 /* Loads and stores that need no alignment. */
 static inline TAB_AVX2 __m128i load_16(const uint8_t *p) {
@@ -394,8 +390,8 @@ void tab_lossy_rebuild(uint8_t work[TAB_WORK_SIZE], const tab_lossy_block *m, in
     for (uint32_t y = 4; m->luma == TAB_MODE_SMALL && y < 16U; y += 4U) {
         memcpy(work + TAB_WORK_LUMA + (size_t)(y - 1U) * S + 16U, work + TAB_WORK_LUMA - S + 16U, 4);
     }
-#if TAB_X86
-    if (tab_cpu_has_avx2()) {
+#if TAB_VECTORS
+    if (tab_cpu_has_vectors()) {
         rebuild(work, m, coefficients, has_above, has_left);
         return;
     }

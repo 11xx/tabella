@@ -2,13 +2,9 @@
 
 #include <string.h>
 
-#include "cpu.h"
 #include "little.h"
 #include "near.h"
-
-#if TAB_X86
-#include <immintrin.h>
-#endif
+#include "vectors.h"
 
 static TAB_INLINE uint32_t distance_of(uint32_t code, uint32_t width) {
     if (code > TAB_NEAR_CODES) {
@@ -47,7 +43,7 @@ static TAB_INLINE uint32_t take_rest(tab_in *in, const uint32_t *parts, const ta
     return take_byte(in, parts, g, TAB_ALPHA_CODE, g->alpha) << 24U | red << 16U | green << 8U | blue;
 }
 
-#if TAB_X86
+#if TAB_VECTORS
 #define PATTERN_8(D, FROM)                                                                                             \
     (FROM) % (D), (FROM + 1) % (D), (FROM + 2) % (D), (FROM + 3) % (D), (FROM + 4) % (D), (FROM + 5) % (D),            \
         (FROM + 6) % (D), (FROM + 7) % (D)
@@ -70,7 +66,7 @@ static TAB_AVX2 inline void repeat_quickly(uint8_t *to, size_t apart, size_t lef
 
 /* Copies pixels to where they may overlap those behind them. */
 static TAB_INLINE void copy_pixels(uint8_t *to, uint32_t distance, uint32_t count, uint32_t bytes, const uint8_t *end,
-                                   bool has_avx2) {
+                                   bool has_vectors) {
     size_t left = (size_t)count * bytes;
     size_t apart = (size_t)distance * bytes;
     const uint8_t *from = to - apart;
@@ -88,14 +84,14 @@ static TAB_INLINE void copy_pixels(uint8_t *to, uint32_t distance, uint32_t coun
             }
             return;
         }
-#if TAB_X86
-        if (has_avx2) {
+#if TAB_VECTORS
+        if (has_vectors) {
             repeat_quickly(to, apart, left);
             return;
         }
 #endif
     }
-    (void)has_avx2;
+    (void)has_vectors;
     while (left > apart) { /* what repeats grows with each part */
         memcpy(to, from, apart);
         to += apart;
@@ -146,10 +142,10 @@ enum {
 
 /* Whether the 16 bytes from p on are those that begin a pixel before. */
 static inline bool goes_on(const uint8_t *p, uint32_t bytes) {
-#if TAB_X86
+#if TAB_VECTORS
     const __m128i a = _mm_loadu_si128((const __m128i *)(const void *)p);
     const __m128i b = _mm_loadu_si128((const __m128i *)(const void *)(p - bytes));
-    return _mm_movemask_epi8(_mm_cmpeq_epi8(a, b)) == 0xFFFF;
+    return tab_all_set(_mm_cmpeq_epi8(a, b));
 #else
     return memcmp(p, p - bytes, 16) == 0;
 #endif
@@ -157,14 +153,14 @@ static inline bool goes_on(const uint8_t *p, uint32_t bytes) {
 
 /* The same for 64 bytes. */
 static inline bool goes_on_long(const uint8_t *p, uint32_t bytes) {
-#if TAB_X86
+#if TAB_VECTORS
     __m128i all = _mm_set1_epi8(-1);
     for (uint32_t i = 0; i < 64U; i += 16U) {
         const __m128i a = _mm_loadu_si128((const __m128i *)(const void *)(p + i));
         const __m128i b = _mm_loadu_si128((const __m128i *)(const void *)(p + i - bytes));
         all = _mm_and_si128(all, _mm_cmpeq_epi8(a, b));
     }
-    return _mm_movemask_epi8(all) == 0xFFFF;
+    return tab_all_set(all);
 #else
     return memcmp(p, p - bytes, 64) == 0;
 #endif
@@ -212,7 +208,7 @@ static inline void remember_painted(uint32_t *cache, uint32_t shift, const tab_p
     }
 }
 
-#if TAB_X86
+#if TAB_VECTORS
 /* How eight stored pixels are taken apart. */
 typedef struct eight {
     __m256i wide; /* spreads stored pixels to 4 bytes each */
@@ -251,7 +247,7 @@ static TAB_AVX2 inline void remember_eight(uint32_t *cache, const eight *e, cons
     const __m128i low_before = _mm_loadu_si128((const __m128i *)(const void *)(p - bytes));
     const __m128i high_before = _mm_loadu_si128((const __m128i *)(const void *)(p + (size_t)7U * bytes - 16U));
     const __m128i same = _mm_and_si128(_mm_cmpeq_epi8(low, low_before), _mm_cmpeq_epi8(high, high_before));
-    if (_mm_movemask_epi8(same) == 0xFFFF) {
+    if (tab_all_set(same)) {
         return;
     }
     const __m128i upper = (bytes == 4U) ? high : _mm_srli_si128(high, 4);
@@ -292,13 +288,13 @@ typedef struct traits {
     uint32_t bytes;
     bool has_cache;
     bool is_coded; /* pixels are stored as they are coded */
-    bool has_avx2;
+    bool has_vectors;
 } traits;
 
 static TAB_INLINE void remember(uint32_t *cache, uint32_t shift, const tab_paint *paint, const uint8_t *end,
                                 uint32_t count, uint32_t there, traits is) {
-#if TAB_X86
-    if (is.has_avx2 && there > 8U) {
+#if TAB_VECTORS
+    if (is.has_vectors && there > 8U) {
         const eight e = eight_of(paint, is.bytes, shift);
         remember_quickly(cache, &e, end, count, is.bytes);
         return;
@@ -362,7 +358,7 @@ static TAB_INLINE tab_result read_pixels(tab_in *stream, const tab_stream *s, co
             if (distance > i || length > size - i) {
                 return TAB_BROKEN;
             }
-            copy_pixels(to, distance, length, is.bytes, end, is.has_avx2);
+            copy_pixels(to, distance, length, is.bytes, end, is.has_vectors);
             to += (size_t)length * is.bytes;
             i += length;
             if (is.has_cache && distance > 1U) {
@@ -382,10 +378,10 @@ static TAB_INLINE tab_result read_pixels(tab_in *stream, const tab_stream *s, co
 
 /* The same code for each kind of picture, which compilers make faster when they know the kind and the processor. */
 static TAB_INLINE tab_result read_any(tab_in *in, const tab_stream *s, const tab_paint *paint, uint32_t *cache,
-                                      tab_span *span, uint32_t most, bool has_avx2) {
+                                      tab_span *span, uint32_t most, bool has_vectors) {
 #define READ(BYTES, CACHED, CODED)                                                                                     \
     read_pixels(in, s, paint, cache, span, most,                                                                       \
-                (traits){.bytes = (BYTES), .has_cache = (CACHED), .is_coded = (CODED), .has_avx2 = has_avx2})
+                (traits){.bytes = (BYTES), .has_cache = (CACHED), .is_coded = (CODED), .has_vectors = has_vectors})
     const bool has_cache = s->cache_bits != 0U;
     if (paint->is_coded) {
         return has_cache ? READ(4U, true, true) : READ(4U, false, true);
@@ -397,7 +393,7 @@ static TAB_INLINE tab_result read_any(tab_in *in, const tab_stream *s, const tab
 #undef READ
 }
 
-#if TAB_X86
+#if TAB_VECTORS
 static TAB_AVX2 tab_result read_quickly(tab_in *in, const tab_stream *s, const tab_paint *paint, uint32_t *cache,
                                         tab_span *span, uint32_t most) {
     return read_any(in, s, paint, cache, span, most, true);
@@ -406,8 +402,8 @@ static TAB_AVX2 tab_result read_quickly(tab_in *in, const tab_stream *s, const t
 
 tab_result tab_read_pixels(tab_in *in, const tab_stream *s, const tab_paint *paint, uint32_t *cache, tab_span *span,
                            uint32_t most) {
-#if TAB_X86
-    if (tab_cpu_has_avx2()) {
+#if TAB_VECTORS
+    if (tab_cpu_has_vectors()) {
         return read_quickly(in, s, paint, cache, span, most);
     }
 #endif

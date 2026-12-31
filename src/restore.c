@@ -2,11 +2,7 @@
 
 #include <string.h>
 
-#include "cpu.h"
-
-#if TAB_X86
-#include <immintrin.h>
-#endif
+#include "vectors.h"
 
 enum {
     GUESSES = 16, /* the last two do what the first one does */
@@ -27,7 +23,7 @@ static void undo_black(const uint32_t *above, uint32_t count, uint32_t *p) {
     }
 }
 
-#if TAB_X86
+#if TAB_VECTORS
 
 static inline __m128i one(const uint32_t *p) {
     return _mm_cvtsi32_si128((int)*p);
@@ -260,8 +256,8 @@ static void undo_guesses(const tab_change *c, uint32_t *above, uint32_t y, uint3
         p[0] = plus(p[0], above[0]);
         above[c->width] = p[0]; /* what the last pixel has to its upper right */
         const uint32_t across = tiles_across(c);
-#if TAB_X86
-        const bool has_avx2 = tab_cpu_has_avx2();
+#if TAB_VECTORS
+        const bool has_vectors = tab_cpu_has_vectors();
 #endif
         const uint32_t *modes = c->data + (size_t)(y >> c->bits) * across;
         for (uint32_t t = 0; t < across;) {
@@ -274,8 +270,8 @@ static void undo_guesses(const tab_change *c, uint32_t *above, uint32_t y, uint3
             const uint32_t to = (end < across) ? end << c->bits : c->width;
             if (to > from) {
                 undo_guess undo = guesses[mode];
-#if TAB_X86
-                undo = (mode == NEARER && has_avx2) ? undo_nearer_quickly : undo;
+#if TAB_VECTORS
+                undo = (mode == NEARER && has_vectors) ? undo_nearer_quickly : undo;
 #endif
                 undo(above + from, to - from, p + from);
             }
@@ -285,7 +281,7 @@ static void undo_guesses(const tab_change *c, uint32_t *above, uint32_t y, uint3
     memcpy(above, p, (size_t)c->width * sizeof *p);
 }
 
-#if TAB_X86
+#if TAB_VECTORS
 static TAB_AVX2 inline __m256i eight(const uint32_t *p) {
     return _mm256_loadu_si256((const __m256i *)(const void *)p);
 }
@@ -336,8 +332,8 @@ static inline uint32_t part_of(int32_t factor, uint32_t colour) {
 
 static void undo_cross(const tab_change *c, uint32_t y, uint32_t *p) {
     const uint32_t *tiles = c->data + (size_t)(y >> c->bits) * tiles_across(c);
-#if TAB_X86
-    if (c->bits > 2U && tab_cpu_has_avx2()) {
+#if TAB_VECTORS
+    if (c->bits > 2U && tab_cpu_has_vectors()) {
         undo_cross_quickly(c, tiles, p);
         return;
     }
@@ -356,8 +352,8 @@ static void undo_cross(const tab_change *c, uint32_t y, uint32_t *p) {
 }
 
 static void undo_green(uint32_t *p, uint32_t width) {
-#if TAB_X86
-    if (tab_cpu_has_avx2()) {
+#if TAB_VECTORS
+    if (tab_cpu_has_vectors()) {
         undo_green_quickly(p, width);
         return;
     }
@@ -368,7 +364,7 @@ static void undo_green(uint32_t *p, uint32_t width) {
     }
 }
 
-#if TAB_X86
+#if TAB_VECTORS
 /* For up to 16 colours: eight pixels at a time, whose indices stand in up to four coded ones. */
 static TAB_AVX2 void undo_few_colours(const tab_change *c, uint32_t *p) {
     const uint32_t each = 8U >> c->bits;
@@ -397,8 +393,8 @@ static void undo_colours(const tab_change *c, uint32_t *p) {
         }
         return;
     }
-#if TAB_X86
-    if (tab_cpu_has_avx2()) {
+#if TAB_VECTORS
+    if (tab_cpu_has_vectors()) {
         undo_few_colours(c, p);
         return;
     }
@@ -431,7 +427,7 @@ void tab_restore_row(tab_changes *c, uint32_t y, uint32_t *row) {
     }
 }
 
-#if TAB_X86
+#if TAB_VECTORS
 /* Returns how many pixels it stored; the rest are left to the caller. */
 static TAB_AVX2 uint32_t store_quickly(const uint32_t *row, uint32_t width, uint32_t bytes, bool is_blue_first,
                                        bool is_opaque, uint8_t *out) {
@@ -464,8 +460,8 @@ static TAB_AVX2 uint32_t store_quickly(const uint32_t *row, uint32_t width, uint
 void tab_store_row(const uint32_t *row, uint32_t width, uint32_t bytes, bool is_blue_first, bool is_opaque,
                    uint8_t *out) {
     uint32_t x = 0;
-#if TAB_X86
-    if (tab_cpu_has_avx2()) {
+#if TAB_VECTORS
+    if (tab_cpu_has_vectors()) {
         x = store_quickly(row, width, bytes, is_blue_first, is_opaque, out);
     }
 #endif

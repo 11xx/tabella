@@ -36,6 +36,7 @@ The bits have to be read in order, so one thread does it. (`pixels_in.c`)
 - Pixels that were copied go into the colour cache eight at a time. To put the newest ones there twice changes nothing, so an uneven rest is done together with the pixels before it.
 - Pictures with guesses are read some rows at a time and restored while these are still in the cache of the processor. Of the coded pixels only those are kept that a copy can still reach, 8 MB at most. (`rows_in.c`, `restore.c`)
 - A guess often needs the pixel to the left, and a mean rounds down where processors round up. With all colours turned into their complements the processor's way is the right one, in one step.
+- Vector code is written once. For ARM, `vectors.h` says what the operations of x86 processors mean there, and a register of 256 bits is two of 128. ARM with the highest byte first, and all other processors, run plain C. (`cpu.h`, `vectors.h`)
 
 A second thread helps in two ways. It restores rows while the first one reads those that follow. Where nothing has to be restored, it asks the system for the memory of pixels that are yet to come, which in a new process takes longer than to read them. (`fresh.c`)
 

@@ -3,11 +3,7 @@
 #include <stddef.h>
 #include <string.h>
 
-#include "cpu.h"
-
-#if TAB_X86
-#include <immintrin.h>
-#endif
+#include "vectors.h"
 
 /*
  * Recommendation 601 with luma from 16 to 235: what a step of luma, and of chroma for red, green and blue, adds in
@@ -50,7 +46,7 @@ static void paint(const tab_lossy_line *line, uint32_t bytes, bool is_blue_first
     }
 }
 
-#if TAB_X86
+#if TAB_VECTORS
 
 enum {
     AT_ONCE = 32, /* pixels */
@@ -209,8 +205,8 @@ static TAB_AVX2 void paint_quickly(const tab_lossy_line *line, uint32_t bytes, b
 #endif
 
 void tab_lossy_paint(const tab_lossy_line *line, uint32_t bytes, bool is_blue_first, uint8_t *out) {
-#if TAB_X86
-    if (tab_cpu_has_avx2()) {
+#if TAB_VECTORS
+    if (tab_cpu_has_vectors()) {
         paint_quickly(line, bytes, is_blue_first, out);
         return;
     }
