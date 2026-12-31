@@ -725,7 +725,7 @@ static void guess_task(void *context, uint32_t worker, uint32_t index) {
 
 bool tab_guess(tab_pool *pool, const uint32_t *pixels, uint32_t width, uint32_t height, tab_guesses *guesses,
                uint32_t eagerness, uint32_t *out) {
-    guesses->cross_bits = (guesses->bits < REGION_BITS) ? guesses->bits + 1U : REGION_BITS;
+    guesses->cross_bits = (guesses->bits + 2U < REGION_BITS) ? guesses->bits + 2U : REGION_BITS;
     guesses->cross_across = tiles_of(width, guesses->cross_bits);
     guesses->cross_down = tiles_of(height, guesses->cross_bits);
     guesses->cross = malloc((size_t)guesses->cross_across * guesses->cross_down * sizeof *guesses->cross);
