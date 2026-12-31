@@ -16,9 +16,6 @@ typedef struct tab_search {
     bool is_guessed; /* pixels are what guesses left, so that most are near 0 */
     bool is_noisy; /* few copies can be found, so that it gives up sooner */
     bool has_runs_only; /* copies come from the left and from above alone */
-    /* By what a pixel is replaced when it is written, or null. */
-    uint32_t (*replace)(const void *context, uint32_t pixel);
-    const void *context;
     const tab_prices *prices;
 } tab_search;
 

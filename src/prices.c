@@ -6,7 +6,8 @@
 #include "weigh.h"
 
 enum {
-    SIZES = TAB_CACHE_BITS + 1, /* of the cache, with none */
+    STEP = 2, /* bits of the place in a cache by which each size that is looked at has more than the one before */
+    SIZES = TAB_CACHE_BITS / STEP + 1, /* of the cache, with none */
     COLOURS = 4,
     BLUE = 0,
     GREEN = 1,
@@ -35,12 +36,12 @@ typedef struct lesson {
     part parts[];
 } lesson;
 
-static uint32_t *cache_of(const lesson *l, uint32_t bits) {
-    return l->cache + ((size_t)bits << l->most_bits);
+static uint32_t *cache_of(const lesson *l, uint32_t size) {
+    return l->cache + ((size_t)size << l->most_bits);
 }
 
-static uint32_t *cached_of(const lesson *l, const part *p, uint32_t bits) {
-    return p->cached + ((size_t)bits << l->most_bits);
+static uint32_t *cached_of(const lesson *l, const part *p, uint32_t size) {
+    return p->cached + ((size_t)size << l->most_bits);
 }
 
 static uint32_t extra_bits(uint32_t symbol) {
@@ -65,13 +66,13 @@ void tab_prices_guess(tab_prices *p, uint32_t pixel, uint32_t cached, uint32_t l
 /* Puts a pixel into all caches and returns the size of the smallest one that had it, or SIZES. */
 static inline uint32_t put_pixel(lesson *l, uint32_t pixel) {
     const uint32_t hash = pixel * 0x1e35a7bdU;
-    uint32_t bits = l->sizes - 1U;
-    while (bits > 0U && cache_of(l, bits)[hash >> (32U - bits)] == pixel) {
-        bits -= 1U;
+    uint32_t size = l->sizes - 1U;
+    while (size > 0U && cache_of(l, size)[hash >> (32U - STEP * size)] == pixel) {
+        size -= 1U;
     }
-    const uint32_t had = (bits + 1U < l->sizes) ? bits + 1U : SIZES;
-    for (; bits > 0U; --bits) {
-        cache_of(l, bits)[hash >> (32U - bits)] = pixel;
+    const uint32_t had = (size + 1U < l->sizes) ? size + 1U : SIZES;
+    for (; size > 0U; --size) {
+        cache_of(l, size)[hash >> (32U - STEP * size)] = pixel;
     }
     return had;
 }
@@ -104,9 +105,9 @@ static void sum_up(const lesson *l, part *p) {
         add_counts(cached_of(l, p, k), cached_of(l, p, k - 1U), 1U << l->most_bits);
     }
     for (uint32_t k = 1; k + 1U < l->sizes; ++k) {
-        const uint32_t each = 1U << (l->most_bits - k);
+        const uint32_t each = 1U << (l->most_bits - STEP * k);
         uint32_t *cached = cached_of(l, p, k);
-        for (uint32_t place = 0; place < 1U << k; ++place) {
+        for (uint32_t place = 0; place < 1U << (STEP * k); ++place) {
             uint32_t sum = 0;
             for (uint32_t c = 0; c < each; ++c) {
                 sum += cached[place * each + c];
@@ -157,23 +158,23 @@ static double cost_of(const uint32_t *n, uint32_t symbols, double header) {
 }
 
 /* All that share the code of green. */
-static void join_greens(const lesson *l, const part *p, uint32_t bits, uint32_t *all) {
+static void join_greens(const lesson *l, const part *p, uint32_t size, uint32_t *all) {
     memset(all, 0, TAB_GREENS * sizeof *all);
-    memcpy(all, p->colours[bits + 1U][GREEN], 256 * sizeof *all);
+    memcpy(all, p->colours[size + 1U][GREEN], 256 * sizeof *all);
     memcpy(all + TAB_FIRST_LENGTH, p->length, sizeof p->length);
-    if (bits != 0U) {
-        memcpy(all + TAB_FIRST_CACHED, cached_of(l, p, bits), sizeof(uint32_t) << bits);
+    if (size != 0U) {
+        memcpy(all + TAB_FIRST_CACHED, cached_of(l, p, size), sizeof(uint32_t) << (STEP * size));
     }
 }
 
 /* What a part costs with a size of the cache, but for the bits that follow symbols. */
-static double cost_of_part(const lesson *l, const part *p, uint32_t bits, double header) {
+static double cost_of_part(const lesson *l, const part *p, uint32_t size, double header) {
     uint32_t greens[TAB_GREENS];
-    join_greens(l, p, bits, greens);
-    double cost = cost_of(greens, TAB_FIRST_CACHED + (1U << bits), header);
+    join_greens(l, p, size, greens);
+    double cost = cost_of(greens, TAB_FIRST_CACHED + (1U << (STEP * size)), header);
     cost += cost_of(p->distance, TAB_DISTANCE_SYMBOLS, header);
     for (uint32_t c = 0; c < COLOURS; ++c) {
-        cost += (c != GREEN) ? cost_of(p->colours[bits + 1U][c], 256, header) : 0;
+        cost += (c != GREEN) ? cost_of(p->colours[size + 1U][c], 256, header) : 0;
     }
     return cost;
 }
@@ -195,7 +196,7 @@ static void price_code(const uint32_t *n, uint32_t symbols, uint16_t *prices) {
 /* Chooses the size of the cache by what the parts cost with codes of their own, and joins them in the first one. */
 static void choose_cache(lesson *l, double header, tab_look *look) {
     double costs[SIZES] = {0};
-    for (uint32_t k = look->least_cache; k < l->sizes; ++k) {
+    for (uint32_t k = 0; k < l->sizes; ++k) {
         for (uint32_t p = 0; p < l->count; ++p) {
             costs[k] += cost_of_part(l, &l->parts[p], k, header);
         }
@@ -212,20 +213,20 @@ static void choose_cache(lesson *l, double header, tab_look *look) {
         add_counts(all->distance, more->distance, TAB_DISTANCE_SYMBOLS);
         add_counts(all->cached, more->cached, l->sizes << l->most_bits);
     }
-    for (uint32_t k = look->least_cache; k < l->sizes; ++k) {
+    for (uint32_t k = 0; k < l->sizes; ++k) {
         const double joined = cost_of_part(l, all, k, header);
         const double cost = (joined < costs[k]) ? joined : costs[k];
-        if (k == look->least_cache || cost < look->bits) {
+        if (k == 0U || cost < look->bits) {
             look->bits = cost;
-            look->cache_bits = k;
+            look->cache_bits = STEP * k;
         }
     }
 }
 
 uint32_t tab_most_cache_bits(uint32_t size) {
     uint32_t bits = TAB_CACHE_BITS;
-    while (bits > 1U && 1U << bits > size) {
-        bits -= 1U;
+    while (bits > STEP && 1U << bits > size) {
+        bits -= STEP;
     }
     return bits;
 }
@@ -233,14 +234,14 @@ uint32_t tab_most_cache_bits(uint32_t size) {
 bool tab_look_learn(tab_look *look, const uint32_t *pixels, uint32_t size, tab_marks marks, const tab_token *tokens,
                     uint32_t count, uint32_t times) {
     const uint32_t most_bits = look->most_cache;
-    const size_t places = (size_t)(most_bits + 1U) << most_bits;
+    const size_t places = (size_t)(most_bits / STEP + 1U) << most_bits;
     uint32_t parts = size / PART;
     parts = (parts < 1U) ? 1U : (parts < PARTS) ? parts : PARTS;
     lesson *l = calloc(1, sizeof *l + parts * sizeof *l->parts + (parts + 1U) * places * sizeof *l->cache);
     if (l == NULL) {
         return false;
     }
-    l->sizes = most_bits + 1U;
+    l->sizes = most_bits / STEP + 1U;
     l->most_bits = most_bits;
     l->count = parts;
     l->pixels = size / parts;
@@ -254,11 +255,11 @@ bool tab_look_learn(tab_look *look, const uint32_t *pixels, uint32_t size, tab_m
     }
     choose_cache(l, (double)HEADER / times, look);
     const part *all = l->parts;
-    const uint32_t best = look->cache_bits;
+    const uint32_t best = look->cache_bits / STEP;
     tab_prices *p = &look->prices;
     uint32_t greens[TAB_GREENS];
     join_greens(l, all, best, greens);
-    price_code(greens, TAB_FIRST_CACHED + ((best != 0U) ? 1U << best : 0U), p->green);
+    price_code(greens, TAB_FIRST_CACHED + ((best != 0U) ? 1U << look->cache_bits : 0U), p->green);
     price_code(all->colours[best + 1U][RED], 256, p->red);
     price_code(all->colours[best + 1U][BLUE], 256, p->blue);
     price_code(all->colours[best + 1U][ALPHA], 256, p->alpha);

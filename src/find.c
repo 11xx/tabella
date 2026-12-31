@@ -30,7 +30,7 @@ enum {
     OPEN = 32, /* room for copies that may still go on */
     SURE = 256, /* pixels that a copy still has to go for other ones not to be looked for */
     BEFORE_END = 96, /* pixels before its end from where on they are again */
-    ENOUGH = 32, /* pixels that a copy which costs no more has to go for others not to be looked for here */
+    ENOUGH = 10, /* pixels that a copy which costs no more has to go for others not to be looked for here */
     LONG = 8, /* pixels of a long key */
     SOME = 3, /* bits of a key that are 0 where the long one counts too */
 };
@@ -423,20 +423,14 @@ static inline __attribute__((always_inline)) void pass(finder *f, uint32_t i, ui
     }
 }
 
-/* What is written for a pixel that is not in the cache. */
-static inline uint32_t value_of(const tab_search *s, uint32_t pixel) {
-    return (s->replace != NULL) ? s->replace(s->context, pixel) : pixel;
-}
-
 /* What a pixel costs that is not copied. */
 static inline uint32_t pixel_price(const tab_search *s, uint32_t pixel, bool is_cached) {
     const tab_prices *p = s->prices;
     if (is_cached) {
         return p->green[TAB_FIRST_CACHED + tab_place_of(pixel, s->cache_bits)];
     }
-    const uint32_t value = value_of(s, pixel);
-    return (uint32_t)p->green[value >> 8U & 255U] + p->red[value >> 16U & 255U] + p->blue[value & 255U] +
-           p->alpha[value >> 24U];
+    return (uint32_t)p->green[pixel >> 8U & 255U] + p->red[pixel >> 16U & 255U] + p->blue[pixel & 255U] +
+           p->alpha[pixel >> 24U];
 }
 
 /* Writes the way to a node, the last one, and begins again there. */
@@ -452,7 +446,7 @@ static uint32_t write_way(finder *f, uint32_t last, tab_token *out) {
         const uint32_t distance = nodes[n].distance;
         const uint32_t pixel = f->p[i];
         if (distance == 0U) {
-            *--to = (tab_token){value_of(f->s, pixel), 0};
+            *--to = (tab_token){pixel, 0};
         } else if (distance == IS_CACHED) {
             *--to = (tab_token){tab_place_of(pixel, f->s->cache_bits), TAB_IN_CACHE};
         } else {

@@ -79,8 +79,7 @@ uint32_t tab_palette_pack_bits(const tab_palette *l) {
     return (l->count <= 2U) ? 3U : (l->count <= 4U) ? 2U : 1U;
 }
 
-void tab_palette_pack_row(const tab_palette *l, const uint32_t *row, uint32_t width, uint32_t *out) {
-    const uint32_t bits = tab_palette_pack_bits(l);
+void tab_palette_row(const tab_palette *l, uint32_t bits, const uint32_t *row, uint32_t width, uint32_t *out) {
     const uint32_t each = 8U >> bits;
     const uint32_t in_one = 1U << bits;
     uint32_t last = row[0];

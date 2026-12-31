@@ -67,6 +67,7 @@ typedef struct changing {
     const tab_view *from;
     tab_view *to;
     const tab_palette *colours;
+    uint32_t bits; /* how many pixels stand in one, as a power of two */
 } changing;
 
 static uint32_t band_end(uint32_t index, uint32_t height) {
@@ -82,12 +83,12 @@ static void green_task(void *context, uint32_t worker, uint32_t index) {
     }
 }
 
-static void pack_task(void *context, uint32_t worker, uint32_t index) {
+static void index_task(void *context, uint32_t worker, uint32_t index) {
     const changing *c = context;
     (void)worker;
     for (uint32_t y = index * BAND; y < band_end(index, c->from->height); ++y) {
-        tab_palette_pack_row(c->colours, c->from->pixels + (size_t)y * c->from->width, c->from->width,
-                             c->to->pixels + (size_t)y * c->to->width);
+        tab_palette_row(c->colours, c->bits, c->from->pixels + (size_t)y * c->from->width, c->from->width,
+                        c->to->pixels + (size_t)y * c->to->width);
     }
 }
 
@@ -130,8 +131,6 @@ static bool change_picture(tab_pool *pool, tab_out *o, subject *s, const way *w,
     switch (w->change) {
     case AS_THEY_ARE:
         return true;
-    case INDEXED:
-        return tab_palette_write(o, s->colours, false);
     case LESS_GREEN:
         if (!tab_view_open(to, v->width, v->height)) {
             return false;
@@ -139,15 +138,15 @@ static bool change_picture(tab_pool *pool, tab_out *o, subject *s, const way *w,
         tab_bits_put(&o->bits, 1U | 2U << 1U, 3);
         tab_pool_run(pool, bands, green_task, &c);
         break;
-    case PACKED: {
-        const uint32_t bits = tab_palette_pack_bits(s->colours);
-        if (!tab_palette_write(o, s->colours, true) ||
-            !tab_view_open(to, (v->width + (1U << bits) - 1U) >> bits, v->height)) {
+    case INDEXED:
+    case PACKED:
+        c.bits = (w->change == PACKED) ? tab_palette_pack_bits(s->colours) : 0U;
+        if (!tab_palette_write(o, s->colours, w->change == PACKED) ||
+            !tab_view_open(to, (v->width + (1U << c.bits) - 1U) >> c.bits, v->height)) {
             return false;
         }
-        tab_pool_run(pool, bands, pack_task, &c);
+        tab_pool_run(pool, bands, index_task, &c);
         break;
-    }
     case GUESSED: {
         tab_guesses g = s->guesses; /* others may guess in another way at the same time */
         const bool is_fine = tab_view_open(to, v->width, v->height) &&
@@ -277,10 +276,6 @@ static bool write_way(tab_pool *pool, tab_out *o, subject *s, const way *w) {
         tab_bits_put(&o->bits, 0, 1);
         tab_search search = search_in((to.pixels != NULL) ? &to : s->v, s, w, &w->look.prices);
         search.cache_bits = w->look.cache_bits;
-        if (w->change == INDEXED) {
-            search.replace = tab_palette_index;
-            search.context = s->colours;
-        }
         is_fine = tab_write_picture(pool, o, &search);
     }
     tab_view_close(&to);

@@ -27,8 +27,10 @@ uint32_t tab_palette_index(const void *context, uint32_t pixel);
 /* Without is_packed, readers get so many colours that each pixel stands for itself. False without memory. */
 bool tab_palette_write(tab_out *o, const tab_palette *l, bool is_packed);
 
-/* How many pixels stand in one, as a power of two, and a row of these. */
+/* How many pixels can stand in one, as a power of two, up to TAB_PACKED_COLOURS. */
 uint32_t tab_palette_pack_bits(const tab_palette *l);
-void tab_palette_pack_row(const tab_palette *l, const uint32_t *row, uint32_t width, uint32_t *out);
+
+/* Makes a row in which so many pixels stand in one, 0 for each by itself. */
+void tab_palette_row(const tab_palette *l, uint32_t bits, const uint32_t *row, uint32_t width, uint32_t *out);
 
 #endif
