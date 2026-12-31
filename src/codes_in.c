@@ -39,22 +39,22 @@ static inline void add_symbol(lengths *l, uint32_t symbol, uint32_t bits) {
     l->count[bits] += 1U;
 }
 
-static bool make_room(tab_groups *g, uint32_t more) {
+static tab_result make_room(tab_groups *g, uint32_t more) {
     if (g->room - g->used >= more) {
-        return true;
+        return TAB_FINE;
     }
     const uint64_t room = (uint64_t)g->room * 2U + more;
     if (room > UINT32_MAX || room * sizeof *g->parts > g->most) { /* the old ones are still there for a while */
-        return false;
+        return TAB_FULL;
     }
     uint32_t *parts = realloc(g->parts, (size_t)room * sizeof *parts);
     if (parts == NULL) {
-        return false;
+        return TAB_NO_MEMORY;
     }
     g->parts = parts;
     g->most = g->most + g->room * sizeof *parts - (size_t)room * sizeof *parts;
     g->room = (uint32_t)room;
-    return true;
+    return TAB_FINE;
 }
 
 /* A code of so many bits is kept with its first bit lowest. This is the one that follows. */
@@ -128,8 +128,9 @@ static tab_result build_parts(tab_groups *g, tab_group *o, tab_code code, const 
     const uint32_t deeper = longest - t->bits;
     const uint32_t left = l->used - n;
     const uint32_t most = (left < 1U << t->bits) ? left : 1U << t->bits;
-    if (!make_room(g, most << deeper)) {
-        return TAB_FULL;
+    const tab_result result = make_room(g, most << deeper);
+    if (result != TAB_FINE) {
+        return result;
     }
     o->first_part[code] = g->used;
     o->part_bits[code] = (uint8_t)deeper;
@@ -305,9 +306,12 @@ tab_result tab_groups_read(tab_groups *g, tab_in *in, uint32_t listed, const uin
                            uint32_t cache_bits) {
     const bool has_unused = places != NULL && count < listed;
     const size_t size = ((size_t)count + (has_unused ? 1U : 0U)) * sizeof *g->at;
-    g->at = (size <= g->most) ? malloc(size) : NULL;
-    if (g->at == NULL) {
+    if (size > g->most) {
         return TAB_FULL;
+    }
+    g->at = malloc(size);
+    if (g->at == NULL) {
+        return TAB_NO_MEMORY;
     }
     g->count = count;
     g->most -= size;

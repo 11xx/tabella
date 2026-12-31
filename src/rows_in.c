@@ -104,9 +104,12 @@ static tab_result read_directly(tab_rows *r) {
     if (t->stride == row) {
         return read_whole_shared(r, &paint, t->pixels);
     }
-    uint8_t *packed = (row * t->height <= r->memory) ? malloc(row * t->height) : NULL;
-    if (packed == NULL) {
+    if (row * t->height > r->memory) {
         return TAB_FULL;
+    }
+    uint8_t *packed = malloc(row * t->height);
+    if (packed == NULL) {
+        return TAB_NO_MEMORY;
     }
     const tab_result result = read_whole_shared(r, &paint, packed);
     for (uint32_t y = 0; result == TAB_FINE && y < t->height; ++y) {
@@ -252,7 +255,7 @@ static tab_result read_and_restore(tab_rows *r) {
     }
     restoring o = {.r = r, .window = malloc(room * sizeof *o.window), .room = room, .row = malloc(row * sizeof *o.row)};
     o.coded = o.window;
-    o.result = (o.window != NULL && o.row != NULL) ? TAB_FINE : TAB_FULL;
+    o.result = (o.window != NULL && o.row != NULL) ? TAB_FINE : TAB_NO_MEMORY;
     if (o.result == TAB_FINE) {
         o.span = (tab_span){.next = (uint8_t *)o.window, .end = (uint8_t *)o.window + room * sizeof *o.window};
     }

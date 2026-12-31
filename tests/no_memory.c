@@ -192,7 +192,8 @@ int main(void) {
         for (;; ++n) {
             uint8_t *back = NULL;
             atomic_store(&left, n);
-            const tabella_status status = tabella_read_new(file, size, NULL, TABELLA_RGB, &back, NULL);
+            const tabella_options options = {.memory = (n % 2 != 0) ? (size_t)1U << 30U : 0U}; /* never reached */
+            const tabella_status status = tabella_read_new(file, size, &options, TABELLA_RGB, &back, NULL);
             const int is_over = atomic_load(&left) >= 0;
             atomic_store(&left, -1);
             CHECK(status == TABELLA_OK ? memcmp(back, p, WIDTH * HEIGHT * 3) == 0 : status == TABELLA_NO_MEMORY);

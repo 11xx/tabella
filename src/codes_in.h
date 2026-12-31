@@ -21,7 +21,8 @@ enum {
 typedef enum tab_result {
     TAB_FINE = 0,
     TAB_BROKEN,
-    TAB_FULL, /* memory ran out, or reached the limit */
+    TAB_FULL, /* it would take more memory than the limit */
+    TAB_NO_MEMORY, /* the system has none left */
     TAB_UNFIT, /* the way it is read does not do for this picture */
 } tab_result;
 

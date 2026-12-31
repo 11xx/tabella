@@ -65,15 +65,16 @@ typedef struct reader {
     uint8_t tail[TAB_TAIL];
 } reader;
 
-static uint32_t *take_words(reader *r, size_t count) {
+static tab_result take_words(reader *r, size_t count, uint32_t **words) {
     if (count > r->memory / 4U) {
-        return NULL;
+        return TAB_FULL;
     }
-    uint32_t *words = malloc(count * 4U);
-    if (words != NULL) {
-        r->memory -= count * 4U;
+    *words = malloc(count * 4U);
+    if (*words == NULL) {
+        return TAB_NO_MEMORY;
     }
-    return words;
+    r->memory -= count * 4U;
+    return TAB_FINE;
 }
 
 static uint32_t tiles_of(uint32_t side, uint32_t bits) {
@@ -102,8 +103,7 @@ static tab_result read_small(reader *r, uint32_t width, uint32_t height, uint32_
     const size_t lent = r->memory - s.groups.most;
     r->memory -= lent;
     if (result == TAB_FINE) {
-        *out = take_words(r, (size_t)width * height);
-        result = (*out != NULL) ? TAB_FINE : TAB_FULL;
+        result = take_words(r, (size_t)width * height, out);
     }
     if (result == TAB_FINE) {
         memset(r->cache, 0, sizeof r->cache);
@@ -123,17 +123,17 @@ static uint32_t plus(uint32_t a, uint32_t b) {
 static tab_result read_colours(reader *r, tab_change *c, uint32_t *width) {
     const uint32_t count = tab_in_take(&r->in, 8) + 1U;
     uint32_t *deltas = NULL;
-    const tab_result result = read_small(r, count, 1, &deltas);
+    tab_result result = read_small(r, count, 1, &deltas);
     if (result == TAB_FINE) {
-        c->data = take_words(r, 256);
-        for (uint32_t i = 0; c->data != NULL && i < 256U; ++i) {
-            c->data[i] = (i < count) ? plus(deltas[i], (i != 0U) ? c->data[i - 1U] : 0U) : 0U;
-        }
+        result = take_words(r, 256, &c->data);
+    }
+    for (uint32_t i = 0; result == TAB_FINE && i < 256U; ++i) {
+        c->data[i] = (i < count) ? plus(deltas[i], (i != 0U) ? c->data[i - 1U] : 0U) : 0U;
     }
     free(deltas);
     c->bits = (count <= 2U) ? 3U : (count <= 4U) ? 2U : (count <= 16U) ? 1U : 0U;
     *width = tiles_of(*width, c->bits);
-    return (result == TAB_FINE && c->data == NULL) ? TAB_FULL : result;
+    return result;
 }
 
 static tab_result read_changes(reader *r, uint32_t *width, uint32_t height) {
@@ -154,29 +154,28 @@ static tab_result read_changes(reader *r, uint32_t *width, uint32_t height) {
             c->bits = tab_in_take(&r->in, 3) + 2U;
             result = read_small(r, tiles_of(*width, c->bits), tiles_of(height, c->bits), &c->data);
         }
+        if (result == TAB_FINE && kind == TAB_GUESS) {
+            result = take_words(r, (size_t)*width + 1U, &all->above);
+        }
         if (result != TAB_FINE) {
             return result;
-        }
-        if (kind == TAB_GUESS) {
-            all->above = take_words(r, (size_t)*width + 1U);
-            if (all->above == NULL) {
-                return TAB_FULL;
-            }
         }
     }
     return TAB_FINE;
 }
 
 /* Gives each group that a tile uses a place, in the order in which they are met. A file may list others as well. */
-static uint32_t *place_groups(reader *r, uint32_t *tiles, uint32_t count, uint32_t *listed, uint32_t *used) {
+static tab_result place_groups(reader *r, uint32_t *tiles, uint32_t count, uint32_t *listed, uint32_t *used,
+                               uint32_t **out) {
     for (uint32_t t = 0; t < count; ++t) {
         tiles[t] = tiles[t] >> 8U & 0xFFFFU;
         *listed = (tiles[t] >= *listed) ? tiles[t] + 1U : *listed;
     }
-    uint32_t *places = take_words(r, *listed);
-    if (places == NULL) {
-        return NULL;
+    const tab_result result = take_words(r, *listed, out);
+    if (result != TAB_FINE) {
+        return result;
     }
+    uint32_t *places = *out;
     for (uint32_t g = 0; g < *listed; ++g) {
         places[g] = UINT32_MAX;
     }
@@ -188,7 +187,7 @@ static uint32_t *place_groups(reader *r, uint32_t *tiles, uint32_t count, uint32
         }
         tiles[t] = *place;
     }
-    return places;
+    return TAB_FINE;
 }
 
 /* How the pixels themselves are coded. */
@@ -203,8 +202,7 @@ static tab_result read_stream(reader *r, tab_stream *s, uint32_t **tiles) {
         const uint32_t down = tiles_of(s->height, s->tile_bits);
         result = read_small(r, across, down, tiles);
         if (result == TAB_FINE) {
-            places = place_groups(r, *tiles, across * down, &listed, &used);
-            result = (places != NULL) ? TAB_FINE : TAB_FULL;
+            result = place_groups(r, *tiles, across * down, &listed, &used, &places);
         }
         s->tiles = (used > 1U) ? *tiles : NULL;
     }
@@ -226,7 +224,7 @@ static tab_result read_lossless(const uint8_t *data, size_t size, uint32_t threa
     }
     reader *r = malloc(sizeof *r);
     if (r == NULL) {
-        return TAB_FULL;
+        return TAB_NO_MEMORY;
     }
     r->memory = memory - sizeof *r;
     r->in = (tab_in){.next = data, .end = data + size, .tail = r->tail};
@@ -281,6 +279,8 @@ tabella_status tab_read_coded(const tab_coded *c, const tabella_options *options
         return TABELLA_OK;
     case TAB_FULL:
         return (limit != 0U) ? TABELLA_TOO_LARGE : TABELLA_NO_MEMORY;
+    case TAB_NO_MEMORY:
+        return TABELLA_NO_MEMORY;
     case TAB_BROKEN:
     case TAB_UNFIT:
         break;

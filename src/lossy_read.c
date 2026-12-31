@@ -385,13 +385,13 @@ static tab_result prepare(job *j, uint32_t threads, size_t memory) {
         }
     }
     if (j->bands == NULL) {
-        return TAB_FULL;
+        return TAB_NO_MEMORY;
     }
     j->memory_left = memory - size;
     j->memory = calloc(1, lay_out(j, NULL) + 63U);
     j->alpha = (alpha != 0U) ? malloc(alpha) : NULL;
     if (j->memory == NULL || (alpha != 0U && j->alpha == NULL)) {
-        return TAB_FULL;
+        return TAB_NO_MEMORY;
     }
     (void)lay_out(j, j->memory + (64U - (uintptr_t)j->memory % 64U) % 64U);
     begin_picture(j);
@@ -408,7 +408,7 @@ static tab_result read_rows(job *j) {
     }
     tab_pool *pool = tab_pool_open(j->threads);
     if (pool == NULL) {
-        return TAB_FULL;
+        return TAB_NO_MEMORY;
     }
     tab_pool_run(pool, count, read_part, j);
     tab_pool_close(pool);
@@ -421,7 +421,7 @@ tab_result tab_lossy_read(const tab_coded *c, const tab_target *target, uint32_t
     }
     job *j = calloc(1, sizeof *j);
     if (j == NULL) {
-        return TAB_FULL;
+        return TAB_NO_MEMORY;
     }
     j->coded = c;
     j->to = target;
