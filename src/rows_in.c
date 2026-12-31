@@ -252,8 +252,10 @@ static tab_result read_and_restore(tab_rows *r) {
     }
     restoring o = {.r = r, .window = malloc(room * sizeof *o.window), .room = room, .row = malloc(row * sizeof *o.row)};
     o.coded = o.window;
-    o.span = (tab_span){.next = (uint8_t *)o.window, .end = (uint8_t *)o.window + room * sizeof *o.window};
     o.result = (o.window != NULL && o.row != NULL) ? TAB_FINE : TAB_FULL;
+    if (o.result == TAB_FINE) {
+        o.span = (tab_span){.next = (uint8_t *)o.window, .end = (uint8_t *)o.window + room * sizeof *o.window};
+    }
     tab_pool *pool = NULL;
     if (o.result == TAB_FINE && r->threads > 1U && size >= LEAST_SHARED) {
         pool = tab_pool_open(2);
