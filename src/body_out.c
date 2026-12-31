@@ -225,7 +225,7 @@ static bool learn_unchanged(subject *s) {
     for (uint32_t k = AS_THEY_ARE; k <= INDEXED && is_fine; ++k) {
         is_fine = !ways[k].is_open || learn_from(&ways[k].look, &search, tokens, count, s->times);
     }
-    ways[INDEXED].look.bits += (double)bits_in(&o);
+    ways[INDEXED].look.bits += (double)bits_in(&o) / s->times;
     free(tokens);
     free(o.start);
     return is_fine;
