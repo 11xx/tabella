@@ -60,6 +60,7 @@ typedef struct reader {
     size_t memory; /* that may still be taken */
     tab_changes changes;
     uint32_t cache[1 << TAB_MOST_CACHE_BITS];
+    uint8_t tail[TAB_TAIL];
 } reader;
 
 static uint32_t *take_words(reader *r, size_t count) {
@@ -226,7 +227,7 @@ tabella_status tab_read_coded(const tab_coded *c, const tabella_options *options
     const uint64_t usual = USUAL_MEMORY + (uint64_t)c->width * c->height * 16U;
     const size_t memory = (options != NULL) ? options->memory : 0U;
     r->memory = (memory != 0U) ? memory : (usual < SIZE_MAX) ? (size_t)usual : SIZE_MAX;
-    r->in = (tab_in){.next = c->pixels.at + HEADER, .end = c->pixels.at + c->pixels.size};
+    r->in = (tab_in){.next = c->pixels.at + HEADER, .end = c->pixels.at + c->pixels.size, .tail = r->tail};
     r->changes = (tab_changes){0};
     tab_stream s = {.width = c->width, .height = c->height};
     uint32_t *tiles = NULL;

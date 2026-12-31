@@ -10,15 +10,18 @@ enum {
     MOST_SYMBOLS = TAB_FIRST_CACHED + (1 << TAB_MOST_CACHE_BITS),
 };
 
-tab_in tab_in_refilled_slowly(tab_in in) {
-    while (in.count <= 56U) {
-        if (in.next < in.end) {
-            in.held |= (uint64_t)*in.next++ << in.count;
-        } else {
-            in.behind = (in.behind < 1U << 30U) ? in.behind + 8U : in.behind;
-        }
-        in.count += 8U;
+tab_in tab_in_refilled_at_end(tab_in in) {
+    if (in.last == NULL) {
+        const size_t left = (size_t)(in.end - in.next);
+        memcpy(in.tail, in.next, left);
+        memset(in.tail + left, 0, TAB_TAIL - left);
+        in.next = in.tail;
+        in.last = in.tail + left;
+        in.end = in.tail + TAB_TAIL;
+    } else {
+        in.next = in.end - 8; /* there are only zeros, and more of them were taken than are held */
     }
+    tab_in_refill(&in);
     return in;
 }
 
@@ -156,8 +159,13 @@ static tab_result build_parts(tab_groups *g, tab_group *o, tab_code code, const 
 /* Makes the table of a code, which has to use up all bits or have only one symbol. */
 static tab_result build(tab_groups *g, tab_group *o, tab_code code, const table *t, const lengths *l) {
     if (l->used == 1U) {
-        put(t, 0, entry_of(code, l->symbol[0], 0));
-        repeat(t, 1, 1U << t->bits);
+        const uint32_t entry = entry_of(code, l->symbol[0], 0);
+        for (uint32_t i = 0; t->is_wide && i < 1U << t->bits; ++i) {
+            ((uint32_t *)t->entries)[i] = entry;
+        }
+        for (uint32_t i = 0; !t->is_wide && i < 1U << t->bits; ++i) {
+            ((uint16_t *)t->entries)[i] = (uint16_t)entry;
+        }
         return TAB_FINE;
     }
     uint16_t sorted[MOST_SYMBOLS];

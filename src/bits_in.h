@@ -6,33 +6,38 @@
 #include <stdint.h>
 #include <string.h>
 
+enum {
+    TAB_TAIL = 32,
+};
+
 /* Takes bits lowest first. Behind the end come zeros, and tab_in_is_over tells when some of them were taken. */
 typedef struct tab_in {
     uint64_t held;
     uint32_t count; /* bits that held is sure to have */
-    uint32_t behind; /* bits held or taken that no byte stands for */
     const uint8_t *next;
     const uint8_t *end;
+    uint8_t *tail; /* TAB_TAIL bytes that the caller lends, where the last bytes go with zeros behind them */
+    const uint8_t *last; /* where these zeros begin, or null before */
 } tab_in;
 
 #define TAB_INLINE inline __attribute__((always_inline))
 
 /* Near the end. Takes and returns a value, as a reader whose address is passed on could not stay in registers. */
-tab_in tab_in_refilled_slowly(tab_in in);
+tab_in tab_in_refilled_at_end(tab_in in);
 
 /* At least 56 bits are held afterwards. */
 static TAB_INLINE void tab_in_refill(tab_in *in) {
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-    if (__builtin_expect(in->end - in->next >= 8, 1)) {
-        uint64_t word;
-        memcpy(&word, in->next, 8);
-        in->held |= word << in->count;
-        in->next += (63U - in->count) >> 3U;
-        in->count |= 56U;
+    if (__builtin_expect(in->end - in->next < 8, 0)) {
+        *in = tab_in_refilled_at_end(*in);
         return;
     }
-#endif
-    *in = tab_in_refilled_slowly(*in);
+    uint64_t word = 0;
+    for (uint32_t i = 0; i < 8U; ++i) { /* one load where bytes stand in this order */
+        word |= (uint64_t)in->next[i] << (8U * i);
+    }
+    in->held |= word << in->count;
+    in->next += (63U - in->count) >> 3U;
+    in->count |= 56U;
 }
 
 static TAB_INLINE void tab_in_drop(tab_in *in, uint32_t count) {
@@ -51,7 +56,7 @@ static inline uint32_t tab_in_take(tab_in *in, uint32_t count) {
 }
 
 static inline bool tab_in_is_over(const tab_in *in) {
-    return in->behind > in->count;
+    return in->last != NULL && in->next > in->last && (size_t)(in->next - in->last) * 8U > in->count;
 }
 
 #endif
