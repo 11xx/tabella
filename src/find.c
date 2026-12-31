@@ -3,12 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "cpu.h"
 #include "near.h"
-
-#if TAB_X86
-#include <immintrin.h>
-#endif
+#include "vectors.h"
 
 /* A finder stays in registers when nothing gets its address. */
 #define ALWAYS inline __attribute__((always_inline))
@@ -129,7 +125,7 @@ static inline uint32_t entry_of(uint32_t key, uint32_t i) {
 }
 
 static inline void put(uint32_t *recent, uint32_t i) {
-#if TAB_X86
+#if TAB_VECTORS
     __m128i *r = (__m128i *)(void *)recent;
     _mm_storeu_si128(r, _mm_or_si128(_mm_slli_si128(_mm_loadu_si128(r), 4), _mm_cvtsi32_si128((int)i)));
 #else
@@ -138,7 +134,7 @@ static inline void put(uint32_t *recent, uint32_t i) {
 #endif
 }
 
-#if TAB_X86
+#if TAB_VECTORS
 static inline TAB_AVX2 uint32_t same_quickly(const uint32_t *a, const uint32_t *b, uint32_t most) {
     uint32_t n = 0;
     for (; n + 8U <= most; n += 8U) {
@@ -164,7 +160,7 @@ static inline uint32_t same_plainly(const uint32_t *a, const uint32_t *b, uint32
     return n;
 }
 
-#if TAB_X86
+#if TAB_VECTORS
 /* How many pixels before a and b are the same. */
 static inline TAB_AVX2 uint32_t same_before_quickly(const uint32_t *a, const uint32_t *b, uint32_t most) {
     uint32_t n = 0;
@@ -311,10 +307,10 @@ static ALWAYS uint32_t node_before(const finder *f, uint32_t node, uint32_t back
 
 /* Whether any way of a slot has a tag, which most have not. */
 static inline bool has_tag(const uint32_t *recent, uint32_t tag) {
-#if TAB_X86
+#if TAB_VECTORS
     const __m128i all = _mm_loadu_si128((const __m128i *)(const void *)recent);
     const __m128i apart = _mm_srli_epi32(_mm_xor_si128(all, _mm_set1_epi32((int)tag)), PLACE_BITS);
-    return _mm_movemask_epi8(_mm_cmpeq_epi32(apart, _mm_setzero_si128())) != 0;
+    return _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(apart, _mm_setzero_si128()))) != 0;
 #else
     bool has = false;
     for (uint32_t k = 0; k < WAYS; ++k) {
@@ -334,7 +330,7 @@ typedef struct candidates {
 
 static ALWAYS candidates candidates_in(const finder *f, const uint32_t *recent, uint32_t tag, uint32_t i) {
     const uint32_t most = (i - f->oldest < MOST_DISTANCE) ? i - f->oldest : MOST_DISTANCE;
-#if TAB_X86
+#if TAB_VECTORS
     const __m128i places =
         _mm_xor_si128(_mm_loadu_si128((const __m128i *)(const void *)recent), _mm_set1_epi32((int)tag));
     const __m128i distances = _mm_sub_epi32(_mm_set1_epi32((int)i), places); /* negative with another tag */
@@ -389,7 +385,7 @@ static ALWAYS bool look(finder *f, uint32_t node, const uint32_t *recent, uint32
         const uint32_t most_back = (farthest < c) ? farthest : c - 1U;
         uint32_t length;
         uint32_t back;
-#if TAB_X86
+#if TAB_VECTORS
         length = is_quick ? same_quickly(p + c, p + i, f->to - i) : same_plainly(p + c, p + i, f->to - i);
         back = is_quick ? same_before_quickly(p + c, p + i, most_back) : same_before_plainly(p + c, p + i, most_back);
 #else
@@ -732,7 +728,7 @@ static ALWAYS uint32_t search(const tab_search *s, const tab_memory *m, tab_node
     return find(&f, out, is_quick);
 }
 
-#if TAB_X86
+#if TAB_VECTORS
 static TAB_AVX2 uint32_t search_quickly(const tab_search *s, const tab_memory *m, tab_node *nodes, uint32_t from,
                                         uint32_t to, tab_token *out) {
     return search(s, m, nodes, from, to, out, true);
@@ -741,8 +737,8 @@ static TAB_AVX2 uint32_t search_quickly(const tab_search *s, const tab_memory *m
 
 uint32_t tab_find(const tab_search *s, const tab_memory *m, struct tab_node *nodes, uint32_t from, uint32_t to,
                   tab_token *out) {
-#if TAB_X86
-    if (tab_cpu_has_avx2()) {
+#if TAB_VECTORS
+    if (tab_cpu_has_vectors()) {
         return search_quickly(s, m, nodes, from, to, out);
     }
 #endif

@@ -2,11 +2,7 @@
 
 #include <stdbool.h>
 
-#include "cpu.h"
-
-#if TAB_X86
-#include <immintrin.h>
-#endif
+#include "vectors.h"
 
 enum {
     BAND = 1 << 16, /* pixels that a thread takes at a time, whole words */
@@ -22,7 +18,7 @@ uint32_t tab_marks_words(uint32_t pixels) {
     return pixels / 64U + 2U;
 }
 
-#if TAB_X86
+#if TAB_VECTORS
 /* The same for whole words of pixels, all of which have a row above them. */
 static TAB_AVX2 void mark_quickly(const marking *m, uint32_t from, uint32_t to) {
     for (uint32_t i = from; i < to; i += 64U) {
@@ -62,8 +58,8 @@ static void mark_task(void *context, uint32_t worker, uint32_t index) {
     (void)worker;
     uint32_t from = index * BAND;
     const uint32_t to = (m->size - from < BAND) ? m->size : from + BAND;
-#if TAB_X86
-    if (tab_cpu_has_avx2()) {
+#if TAB_VECTORS
+    if (tab_cpu_has_vectors()) {
         const uint32_t first = (from != 0U) ? from : (m->width + 63U) & ~63U; /* with a row above */
         const uint32_t end = to & ~63U;
         if (first < end) {

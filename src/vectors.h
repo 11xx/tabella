@@ -22,6 +22,7 @@ typedef uint8x16_t __m128i;
 typedef struct __m256i {
     __m128i low, high;
 } __m256i;
+typedef __m128i __m128;
 typedef __m256i __m256;
 
 #define TAB_OF_TWO(NAME, WIDE, EXPRESSION)                                                                             \
@@ -49,6 +50,7 @@ typedef __m256i __m256;
 TAB_ALL(epi8, int, vdupq_n_s8((int8_t)v))
 TAB_ALL(epi16, int, vdupq_n_s16((int16_t)v))
 TAB_ALL(epi32, int, vdupq_n_s32(v))
+TAB_ALL(ps, float, vdupq_n_f32(v))
 
 TAB_OF_TWO(and_si128, and_si256, a &b)
 TAB_OF_TWO(andnot_si128, andnot_si256, vbicq_u8(b, a))
@@ -67,9 +69,31 @@ TAB_OF_TWO(subs_epu16, subs_epu16, vqsubq_u16((uint16x8_t)a, (uint16x8_t)b))
 TAB_OF_TWO(avg_epu8, avg_epu8, vrhaddq_u8(a, b))
 TAB_OF_TWO(max_epu8, max_epu8, vmaxq_u8(a, b))
 TAB_OF_TWO(cmpeq_epi8, cmpeq_epi8, vceqq_u8(a, b))
+TAB_OF_TWO(sub_epi32, sub_epi32, (uint32x4_t)a - (uint32x4_t)b)
+TAB_OF_TWO(add_epi64, add_epi64, (uint64x2_t)a + (uint64x2_t)b)
+TAB_OF_TWO(hadd_epi32, hadd_epi32, vpaddq_u32((uint32x4_t)a, (uint32x4_t)b))
+TAB_OF_TWO(cmpeq_epi32, cmpeq_epi32, vceqq_u32((uint32x4_t)a, (uint32x4_t)b))
 TAB_OF_TWO(cmpgt_epi32, cmpgt_epi32, vcgtq_s32((int32x4_t)a, (int32x4_t)b))
 TAB_OF_TWO(mullo_epi32, mullo_epi32, (uint32x4_t)a *(uint32x4_t)b)
 TAB_OF_TWO(sad_epu8, sad_epu8, vpaddlq_u32(vpaddlq_u16(vpaddlq_u8(vabdq_u8(a, b)))))
+
+/* Each rounds by itself, as it does on other processors. */
+TAB_OF_TWO(add_ps, add_ps, vaddq_f32((float32x4_t)a, (float32x4_t)b))
+TAB_OF_TWO(sub_ps, sub_ps, vsubq_f32((float32x4_t)a, (float32x4_t)b))
+TAB_OF_TWO(mul_ps, mul_ps, vmulq_f32((float32x4_t)a, (float32x4_t)b))
+#define _mm256_or_ps _mm256_or_si256
+#define _mm256_andnot_ps _mm256_andnot_si256
+#define _mm256_setzero_ps _mm256_setzero_si256
+#define _mm256_extractf128_ps _mm256_extracti128_si256
+#define _mm256_castps256_ps128 _mm256_castsi256_si128
+#define _mm_add_ss _mm_add_ps /* only the first sum is in use */
+#define _mm_movehl_ps(A, B) _mm_unpackhi_epi64((B), (A))
+#define _mm_movehdup_ps(A) _mm_shuffle_epi32((A), 0xB1) /* and here the first and the third number */
+#define _mm_cvtss_f32(A) vgetq_lane_f32((float32x4_t)(A), 0)
+
+static inline __m256i _mm256_cvtepi32_ps(__m256i a) {
+    return (__m256i){(__m128i)vcvtq_f32_s32((int32x4_t)a.low), (__m128i)vcvtq_f32_s32((int32x4_t)a.high)};
+}
 
 /* The upper halves of products, and sums of two products of bytes, the second ones with a sign. */
 TAB_OF_TWO(mulhi_epi16, mulhi_epi16,
@@ -81,6 +105,10 @@ TAB_OF_TWO(mulhi_epu16, mulhi_epu16,
 TAB_OF_TWO(maddubs_epi16, maddubs_epi16,
            vqaddq_s16((int16x8_t)(a & (__m128i)vdupq_n_u16(255)) * ((int16x8_t)((uint16x8_t)b << 8) >> 8),
                       (int16x8_t)((uint16x8_t)a >> 8) * ((int16x8_t)b >> 8)))
+
+TAB_OF_TWO(madd_epi16, madd_epi16,
+           vpaddq_s32(vmull_s16(vget_low_s16((int16x8_t)a), vget_low_s16((int16x8_t)b)),
+                      vmull_high_s16((int16x8_t)a, (int16x8_t)b)))
 
 /* A place from 128 on gives 0, and any other one counts by its last four bits. */
 TAB_OF_TWO(shuffle_epi8, shuffle_epi8, vqtbl1q_u8(a, b &vdupq_n_u8(0x8F)))
@@ -99,6 +127,7 @@ TAB_SHIFT(slli_epi16, (uint16x8_t)a << n)
 TAB_SHIFT(srli_epi16, (uint16x8_t)a >> n)
 TAB_SHIFT(srai_epi16, (int16x8_t)a >> n)
 TAB_SHIFT(slli_epi32, (uint32x4_t)a << n)
+TAB_SHIFT(srai_epi32, (int32x4_t)a >> n)
 TAB_SHIFT(srli_epi32, (uint32x4_t)a >> n)
 
 /* By bytes. The numbers have to be constants, which only macros pass on. */
@@ -107,6 +136,7 @@ TAB_SHIFT(srli_epi32, (uint32x4_t)a >> n)
 #define _mm256_srli_si256(A, N) ((__m256i){_mm_srli_si128((A).low, (N)), _mm_srli_si128((A).high, (N))})
 #define _mm_alignr_epi8(A, B, N) vextq_u8((B), (A), (N))
 #define _mm_insert_epi8(A, V, N) vsetq_lane_u8((uint8_t)(V), (A), (N))
+#define _mm_extract_epi32(A, N) vgetq_lane_s32((int32x4_t)(A), (N))
 #define _mm_extract_epi16(A, N) vgetq_lane_u16((uint16x8_t)(A), (N))
 #define _mm_setr_epi8(...) ((__m128i)(int8x16_t){__VA_ARGS__})
 #define _mm_setr_epi32(...) ((__m128i)(int32x4_t){__VA_ARGS__})
@@ -124,9 +154,51 @@ static inline __m128i _mm_blend_epi32(__m128i a, __m128i b, int n) {
     return (__m128i)((n == 1) ? vcopyq_laneq_u32(x, 0, y, 0) : vcopyq_laneq_u32(x, 3, y, 3));
 }
 
-/* For four times the first place, or the last one. */
+/* For four times the first place or the last one, for halves that change places, and for neighbours that do. */
 static inline __m128i _mm_shuffle_epi32(__m128i a, int n) {
-    return (__m128i)((n == 0) ? vdupq_laneq_u32((uint32x4_t)a, 0) : vdupq_laneq_u32((uint32x4_t)a, 3));
+    const uint32x4_t v = (uint32x4_t)a;
+    return (__m128i)((n == 0)      ? vdupq_laneq_u32(v, 0)
+                     : (n == 0x4E) ? vextq_u32(v, v, 2)
+                     : (n == 0xB1) ? vrev64q_u32(v)
+                                   : vdupq_laneq_u32(v, 3));
+}
+
+/* For even numbers. */
+static inline __m256i _mm256_shuffle_ps(__m256i a, __m256i b, int n) {
+    (void)n;
+    return (__m256i){(__m128i)vuzp1q_u32((uint32x4_t)a.low, (uint32x4_t)b.low),
+                     (__m128i)vuzp1q_u32((uint32x4_t)a.high, (uint32x4_t)b.high)};
+}
+
+static inline __m256i _mm256_abs_epi8(__m256i a) {
+    return (__m256i){(__m128i)vabsq_s8((int8x16_t)a.low), (__m128i)vabsq_s8((int8x16_t)a.high)};
+}
+
+/* A bit for every byte, which is 0x00 or 0xFF. */
+static inline int _mm256_movemask_epi8(__m256i a) {
+    const uint8x16_t bit = (uint8x16_t)vdupq_n_u64(0x8040201008040201U);
+    const uint8x16_t pairs = vpaddq_u8(a.low & bit, a.high & bit);
+    const uint8x16_t fours = vpaddq_u8(pairs, pairs);
+    return vgetq_lane_s32((int32x4_t)vpaddq_u8(fours, fours), 0);
+}
+
+/* The upper bit of each number. */
+static inline int _mm_movemask_ps(__m128i a) {
+    return (int)vaddvq_u32(vshlq_u32((uint32x4_t)a >> 31, (int32x4_t){0, 1, 2, 3}));
+}
+
+static inline int _mm256_movemask_ps(__m256i a) {
+    return _mm_movemask_ps(a.low) | _mm_movemask_ps(a.high) << 4;
+}
+
+static inline void _mm256_maskstore_epi32(int *p, __m256i mask, __m256i a) {
+    const uint32x4x2_t masks = {{(uint32x4_t)mask.low, (uint32x4_t)mask.high}};
+    const uint32x4x2_t from = {{(uint32x4_t)a.low, (uint32x4_t)a.high}};
+    for (int i = 0; i < 8; ++i) { /* what is masked may not be there */
+        if (masks.val[i / 4][i % 4] != 0U) {
+            p[i] = (int)from.val[i / 4][i % 4];
+        }
+    }
 }
 
 static inline __m128i _mm_cmplt_epi32(__m128i a, __m128i b) {
@@ -135,6 +207,10 @@ static inline __m128i _mm_cmplt_epi32(__m128i a, __m128i b) {
 
 static inline __m128i _mm_blendv_epi8(__m128i a, __m128i b, __m128i mask) {
     return vbslq_u8((__m128i)((int8x16_t)mask >> 7), b, a);
+}
+
+static inline __m256i _mm256_blendv_epi8(__m256i a, __m256i b, __m256i mask) {
+    return (__m256i){_mm_blendv_epi8(a.low, b.low, mask.low), _mm_blendv_epi8(a.high, b.high, mask.high)};
 }
 
 static inline __m128i _mm_broadcastb_epi8(__m128i a) {
@@ -173,6 +249,7 @@ static inline void _mm_storel_epi64(__m128i *p, __m128i a) {
     vst1_u8((uint8_t *)p, vget_low_u8(a));
 }
 
+#define _mm_castsi128_ps(A) (A)
 #define _mm_castsi128_pd(A) (A)
 static inline void _mm_storeh_pd(double *p, __m128i a) {
     vst1_u8((uint8_t *)p, vget_high_u8(a));

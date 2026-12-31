@@ -3,11 +3,7 @@
 #include <stdbool.h>
 #include <stdlib.h>
 
-#include "cpu.h"
-
-#if TAB_X86
-#include <immintrin.h>
-#endif
+#include "vectors.h"
 
 enum {
     STEP = 2, /* rows */
@@ -58,7 +54,7 @@ static void add_plainly(sums *s, const uint32_t *p, uint32_t count) {
     }
 }
 
-#if TAB_X86
+#if TAB_VECTORS
 typedef struct parts {
     __m256i of_green, of_red;
 } parts;
@@ -148,8 +144,8 @@ static uint32_t cost_of(tab_cross c, const uint32_t *p, uint32_t stride, uint32_
     for (uint32_t y = 0; y < height; y += STEP) {
         const uint32_t *row = p + (size_t)y * stride;
         uint32_t x = 0;
-#if TAB_X86
-        if (tab_cpu_has_avx2()) {
+#if TAB_VECTORS
+        if (tab_cpu_has_vectors()) {
             x = width & ~7U;
             sum += cost_quickly(c, row, x);
         }
@@ -174,8 +170,8 @@ tab_cross tab_cross_choose(const uint32_t *pixels, uint32_t stride, uint32_t wid
     for (uint32_t y = 0; y < height; y += STEP) {
         const uint32_t *row = pixels + (size_t)y * stride;
         uint32_t x = 0;
-#if TAB_X86
-        if (tab_cpu_has_avx2()) {
+#if TAB_VECTORS
+        if (tab_cpu_has_vectors()) {
             x = width & ~7U;
             add_quickly(&s, row, x);
         }
@@ -203,8 +199,8 @@ tab_cross tab_cross_choose(const uint32_t *pixels, uint32_t stride, uint32_t wid
 
 void tab_cross_row(tab_cross c, uint32_t *pixels, uint32_t count) {
     uint32_t x = 0;
-#if TAB_X86
-    if (tab_cpu_has_avx2()) {
+#if TAB_VECTORS
+    if (tab_cpu_has_vectors()) {
         x = row_quickly(c, pixels, count);
     }
 #endif

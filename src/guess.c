@@ -4,11 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "cpu.h"
-
-#if TAB_X86
-#include <immintrin.h>
-#endif
+#include "vectors.h"
 
 enum {
     MODES = 14,
@@ -155,15 +151,19 @@ static void add_row_plainly(uint32_t mode, const uint32_t *p, uint32_t width, ui
     }
 }
 
-#if TAB_X86
+#if TAB_VECTORS
 
 static inline TAB_AVX2 __m256i load(const uint32_t *p) {
     return _mm256_loadu_si256((const __m256i *)(const void *)p);
 }
 
 static inline TAB_AVX2 __m256i mean_of(__m256i a, __m256i b) {
+#if TAB_ARM
+    return (__m256i){vhaddq_u8(a.low, b.low), vhaddq_u8(a.high, b.high)};
+#else
     const __m256i odd = _mm256_and_si256(_mm256_xor_si256(a, b), _mm256_set1_epi8(1));
     return _mm256_sub_epi8(_mm256_avg_epu8(a, b), odd);
+#endif
 }
 
 static inline TAB_AVX2 __m256i sum_apart(__m256i a, __m256i b) {
@@ -430,8 +430,8 @@ static void cost_of_mode(const guessing *g, uint32_t mode, uint32_t region_x, ui
     const uint32_t *p = g->pixels + (size_t)top * g->width + x;
     const uint32_t first = (top != 0U) ? 0U : g->step;
     memset(costs, 0, sizeof *costs);
-#if TAB_X86
-    if (tab_cpu_has_avx2()) {
+#if TAB_VECTORS
+    if (tab_cpu_has_vectors()) {
         if (count == REGION) {
             add_rows_quickly(mode, p, g->width, first, rows, g->step, costs);
         } else {
@@ -649,8 +649,8 @@ void tab_guesses_close(tab_guesses *guesses) {
 }
 
 static void guess_pixels(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t count, uint32_t *out) {
-#if TAB_X86
-    if (tab_cpu_has_avx2()) {
+#if TAB_VECTORS
+    if (tab_cpu_has_vectors()) {
         row_quickly(mode, p, width, count, out);
         return;
     }

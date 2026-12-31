@@ -3,12 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "cpu.h"
+#include "vectors.h"
 #include "weigh.h"
-
-#if TAB_X86
-#include <immintrin.h>
-#endif
 
 /* Bits that a code takes itself: with a single kind of symbol, or always, and for each one that occurs. */
 #define ONE_KIND 12.0F
@@ -50,7 +46,7 @@ static void price(const uint32_t *sums, int16_t *cost) {
     }
 }
 
-#if TAB_X86
+#if TAB_VECTORS
 static TAB_AVX2 uint32_t cheapest_quickly(const tab_traits *t, const int16_t (*cost)[TAB_TRAITS], uint32_t groups) {
     int32_t least = INT32_MAX;
     uint32_t best = 0;
@@ -72,8 +68,8 @@ static TAB_AVX2 uint32_t cheapest_quickly(const tab_traits *t, const int16_t (*c
 #endif
 
 static uint32_t cheapest(const tab_traits *t, const int16_t (*cost)[TAB_TRAITS], uint32_t groups) {
-#if TAB_X86
-    if (tab_cpu_has_avx2()) {
+#if TAB_VECTORS
+    if (tab_cpu_has_vectors()) {
         return cheapest_quickly(t, cost, groups);
     }
 #endif

@@ -7,12 +7,8 @@
 
 #include "body_out.h"
 #include "container_out.h"
-#include "cpu.h"
+#include "vectors.h"
 #include "write.h"
-
-#if TAB_X86
-#include <immintrin.h>
-#endif
 
 enum {
     BAND = 64, /* rows that a thread takes at a time */
@@ -27,7 +23,7 @@ typedef struct taking {
 } taking;
 
 /* Both give the alphas of a row, joined with and, in the upper 8 bits. */
-#if TAB_X86
+#if TAB_VECTORS
 static TAB_AVX2 uint32_t take_quickly(uint32_t *to, const uint8_t *from, uint32_t width, uint32_t bytes,
                                       bool is_blue_first, bool has_alpha, uint32_t *taken) {
     const __m256i opaque = _mm256_set1_epi32(has_alpha ? 0 : (int)0xFF000000U);
@@ -68,8 +64,8 @@ static uint32_t take_row(uint32_t *to, const uint8_t *from, uint32_t width, tabe
     const bool has_alpha = layout == TABELLA_RGBA || layout == TABELLA_BGRA;
     uint32_t all = UINT32_MAX;
     uint32_t x = 0;
-#if TAB_X86
-    if (tab_cpu_has_avx2()) {
+#if TAB_VECTORS
+    if (tab_cpu_has_vectors()) {
         all = take_quickly(to, from, width, bytes, is_blue_first, has_alpha, &x);
     }
 #endif

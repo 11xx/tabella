@@ -1,10 +1,6 @@
 #include "weigh.h"
 
-#include "cpu.h"
-
-#if TAB_X86
-#include <immintrin.h>
-#endif
+#include "vectors.h"
 
 /* Eight symbols are summed up side by side, so that vector code gives the same. */
 static tab_weights weigh_plainly(const uint32_t *a, const uint32_t *b, uint32_t symbols) {
@@ -22,7 +18,7 @@ static tab_weights weigh_plainly(const uint32_t *a, const uint32_t *b, uint32_t 
     return w;
 }
 
-#if TAB_X86
+#if TAB_VECTORS
 static inline TAB_AVX2 __m256 log2_quickly(__m256 f) {
     const __m256 one = _mm256_set1_ps(1.0F);
     const __m256i bits = _mm256_castps_si256(f);
@@ -68,8 +64,8 @@ static TAB_AVX2 tab_weights weigh_quickly(const uint32_t *a, const uint32_t *b, 
 #endif
 
 tab_weights tab_weigh(const uint32_t *a, const uint32_t *b, uint32_t symbols) {
-#if TAB_X86
-    if (tab_cpu_has_avx2()) {
+#if TAB_VECTORS
+    if (tab_cpu_has_vectors()) {
         return weigh_quickly(a, b, symbols);
     }
 #endif
