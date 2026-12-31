@@ -28,7 +28,7 @@ typedef enum tabella_status {
     TABELLA_NOT_WEBP,
     TABELLA_CUT_OFF, /* the file ends too early */
     TABELLA_DAMAGED, /* the file breaks the rules of the format */
-    TABELLA_UNSUPPORTED, /* a sound file, as far as is known, that is lossy or moves */
+    TABELLA_UNSUPPORTED, /* a sound file, as far as is known, that is lossy */
 } tabella_status;
 
 /* A short English sentence. */
@@ -77,19 +77,24 @@ typedef struct tabella_options {
 tabella_status tabella_write(const tabella_picture *picture, const tabella_options *options, uint8_t **file,
                              size_t *size);
 
+/* Looked up in the first part of an animation, only what is there counts. */
 typedef struct tabella_info {
     uint32_t width;
     uint32_t height;
     bool has_alpha; /* as the file says; it may still be 255 everywhere */
     bool has_profile; /* the file holds an ICC profile, which says what the colours mean */
-    bool can_read; /* false for a file that is lossy or moves, which is for another library */
+    bool can_read; /* false for a file with a lossy picture, or an animation larger than this library reads */
+    bool is_animation;
+    uint32_t frames; /* 1 for a still picture */
+    uint32_t loops; /* how often players should show an animation, or 0 for no end */
+    uint8_t background[4]; /* red, green, blue and alpha that an animation proposes, and players ignore */
 } tabella_info;
 
 /* Looks at the headers of a file, of which the first part may do. */
 tabella_status tabella_read_info(const uint8_t *file, size_t size, tabella_info *info);
 
 /*
- * Reads a picture into the caller's memory, with the size that tabella_read_info gives. Alpha is left out of layouts
+ * Reads a picture, or the first of an animation, into the caller's memory with the size that tabella_read_info gives. Alpha is left out of layouts
  * without it. The pixels are exact, or undefined when reading fails.
  */
 tabella_status tabella_read(const uint8_t *file, size_t size, const tabella_options *options, tabella_layout layout,
@@ -105,6 +110,40 @@ tabella_status tabella_read_new(const uint8_t *file, size_t size, const tabella_
  */
 tabella_status tabella_read_extras(const uint8_t *file, size_t size, const tabella_options *options,
                                    tabella_extras **extras);
+
+typedef struct tabella_rectangle {
+    uint32_t left;
+    uint32_t top;
+    uint32_t width;
+    uint32_t height;
+} tabella_rectangle;
+
+/* A frame as it is played. */
+typedef struct tabella_shown {
+    bool is_end; /* there is none, and of the rest only start counts */
+    uint64_t start; /* in milliseconds since the first frame */
+    uint32_t milliseconds; /* may be 0. Browsers take 100 in place of 10 and less. */
+    tabella_rectangle changed; /* holds all pixels that may differ from the frame before */
+} tabella_shown;
+
+/* Plays an animation from the first frame to the last. One thread at a time may use a player. */
+typedef struct tabella_player tabella_player;
+
+/*
+ * A still picture plays as one frame. The file has to stay as it is until the player is closed. Frames are given in the
+ * layout, and have the size that tabella_read_info gives.
+ */
+tabella_status tabella_player_open(const uint8_t *file, size_t size, const tabella_options *options,
+                                   tabella_layout layout, tabella_player **player);
+
+/*
+ * Reads the next frame, as a full picture. Only pixels in the changed rectangle are written, which is all of the first
+ * frame, so that the memory has to hold the frame before. After any failure but a bad argument there are no more frames.
+ */
+tabella_status tabella_player_next(tabella_player *player, uint8_t *pixels, size_t stride, tabella_shown *shown);
+
+/* Null is allowed. */
+void tabella_player_close(tabella_player *player);
 
 /* Releases memory that this library returned; null is allowed. */
 void tabella_free(void *memory);

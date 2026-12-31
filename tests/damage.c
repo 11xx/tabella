@@ -51,7 +51,7 @@ static void read_once(const uint8_t *file, size_t size, size_t memory) {
         uint8_t *pixels = NULL;
         const tabella_status read = tabella_read_new(exact, size, &options, layout, &pixels, NULL);
         CHECK((read == TABELLA_OK) == (pixels != NULL));
-        CHECK(info.can_read || read == TABELLA_UNSUPPORTED);
+        CHECK(info.can_read || info.is_animation || read == TABELLA_UNSUPPORTED);
         tabella_free(pixels);
     }
     free(exact);

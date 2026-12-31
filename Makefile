@@ -42,9 +42,9 @@ FIRST ?= 0
 RANDOM_COUNT ?= 600
 DAMAGE_COUNT ?= 300
 CONTAINER_COUNT ?= 20000
-test: $(OUT)/random.txt $(OUT)/damage.txt $(OUT)/container.txt $(OUT)/extras.txt $(OUT)/no_memory.txt $(OUT)/calls.txt
+test: $(OUT)/random.txt $(OUT)/damage.txt $(OUT)/container.txt $(OUT)/extras.txt $(OUT)/play.txt $(OUT)/no_memory.txt $(OUT)/calls.txt
 $(OUT)/random.txt: RUN = $(FIRST) $(RANDOM_COUNT)
-$(OUT)/extras.txt: RUN = $(FIRST) 1000
+$(OUT)/extras.txt $(OUT)/play.txt: RUN = $(FIRST) 1000
 $(OUT)/damage.txt: RUN = $(FIRST) $(DAMAGE_COUNT)
 $(OUT)/container.txt: RUN = $(FIRST) $(CONTAINER_COUNT)
 $(OUT)/%.txt: $(OUT)/tests/% always

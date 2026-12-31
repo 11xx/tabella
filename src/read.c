@@ -3,17 +3,37 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "container.h"
 #include "pixels_in.h"
+#include "read.h"
 #include "restore.h"
 
 enum {
     HEADER = 5, /* bytes at the start of the pixels' chunk */
+    MOST_SIDE = TABELLA_MOST_SIDE + 1, /* readers can go one further than writers */
     BAND = 16, /* rows that are read before they are restored, while they are still at hand */
     SPARE = 16, /* pixels behind those of a row */
 };
 
 #define USUAL_MEMORY (UINT64_C(256) << 20U)
+
+bool tab_canvas_is_usual(const tab_container *c) {
+    return c->width <= MOST_SIDE && c->height <= MOST_SIDE;
+}
+
+/* Fills in what an animation says about its frames, as far as the file goes. */
+static void look_at_frames(tab_container *c, tabella_info *info) {
+    info->is_animation = true;
+    info->loops = c->loops;
+    for (uint32_t i = 0; i < 4U; ++i) {
+        info->background[i] = (uint8_t)(c->background >> ((i < 3U) ? 16U - 8U * i : 24U));
+    }
+    tab_frame f;
+    info->frames = 0;
+    while (tab_container_next(c, &f) == TABELLA_OK && f.coded.pixels.at != NULL) {
+        info->frames += 1U;
+        info->can_read = info->can_read && !f.coded.is_lossy;
+    }
+}
 
 tabella_status tabella_read_info(const uint8_t *file, size_t size, tabella_info *info) {
     if (file == NULL || info == NULL) {
@@ -29,8 +49,12 @@ tabella_status tabella_read_info(const uint8_t *file, size_t size, tabella_info 
         .height = c.height,
         .has_alpha = c.has_alpha,
         .has_profile = c.profile.size != 0U,
-        .can_read = !c.is_animation && !c.still.is_lossy,
+        .can_read = !c.still.is_lossy && tab_canvas_is_usual(&c),
+        .frames = 1,
     };
+    if (c.is_animation) {
+        look_at_frames(&c, info);
+    }
     return TABELLA_OK;
 }
 
@@ -163,15 +187,6 @@ static tab_result read_stream(reader *r, tab_stream *s, uint32_t **tiles) {
     return result;
 }
 
-typedef struct target {
-    uint8_t *pixels;
-    size_t stride;
-    uint32_t width, height;
-    uint32_t bytes;
-    bool is_blue_first;
-    bool is_opaque;
-} target;
-
 /* Whether no code has another alpha than 255. */
 static bool is_solid(const tab_groups *g) {
     for (uint32_t i = 0; i < g->count; ++i) {
@@ -187,7 +202,7 @@ static bool is_solid(const tab_groups *g) {
  * Whether each pixel can be stored for good as soon as it is read, so that copies are made among stored ones. A cache
  * needs coded pixels, which have to follow from the stored ones.
  */
-static bool is_direct(const reader *r, const tab_stream *s, const target *t) {
+static bool is_direct(const reader *r, const tab_stream *s, const tab_target *t) {
     const tab_changes *c = &r->changes;
     if (c->count > 1U || (c->count == 1U && c->at[0].kind != TAB_GREEN &&
                           (c->at[0].kind != TAB_COLOURS || c->at[0].bits != 0U || s->cache_bits != 0U))) {
@@ -196,7 +211,7 @@ static bool is_direct(const reader *r, const tab_stream *s, const target *t) {
     return s->cache_bits == 0U || !t->is_opaque || is_solid(&s->groups);
 }
 
-static tab_result read_directly(reader *r, const tab_stream *s, const target *t) {
+static tab_result read_directly(reader *r, const tab_stream *s, const tab_target *t) {
     tab_paint paint = {
         .bytes = t->bytes,
         .adds_green = r->changes.count == 1U,
@@ -234,7 +249,7 @@ static tab_result read_directly(reader *r, const tab_stream *s, const target *t)
     return result;
 }
 
-static tab_result read_and_restore(reader *r, const tab_stream *s, const target *t) {
+static tab_result read_and_restore(reader *r, const tab_stream *s, const tab_target *t) {
     uint32_t *coded = take_words(r, (size_t)s->width * s->height);
     uint32_t *row = take_words(r, (size_t)t->width + SPARE);
     tab_result result = (coded != NULL && row != NULL) ? TAB_FINE : TAB_FULL;
@@ -256,7 +271,10 @@ static tab_result read_and_restore(reader *r, const tab_stream *s, const target 
     return result;
 }
 
-static tabella_status read_picture(const tab_coded *c, const tabella_options *options, const target *t) {
+tabella_status tab_read_coded(const tab_coded *c, const tabella_options *options, const tab_target *t) {
+    if (c->is_lossy) {
+        return TABELLA_UNSUPPORTED;
+    }
     reader *r = malloc(sizeof *r);
     if (r == NULL) {
         return TABELLA_NO_MEMORY;
@@ -295,7 +313,7 @@ static tabella_status read_picture(const tab_coded *c, const tabella_options *op
     return c->is_whole ? TABELLA_DAMAGED : TABELLA_CUT_OFF;
 }
 
-static bool describe(tabella_layout layout, target *t) {
+bool tab_target_describe(tabella_layout layout, tab_target *t) {
     if ((unsigned)layout > TABELLA_BGR) {
         return false;
     }
@@ -305,10 +323,34 @@ static bool describe(tabella_layout layout, target *t) {
     return true;
 }
 
+/* What an animation shows first: its first frame, and nothing around it. */
+static tabella_status read_first_frame(tab_container *c, const tabella_options *options, tab_target *t) {
+    tab_frame f;
+    const tabella_status status = tab_container_next(c, &f);
+    if (status != TABELLA_OK || f.coded.pixels.at == NULL) {
+        return (status != TABELLA_OK) ? status : TABELLA_DAMAGED;
+    }
+    if (!tab_canvas_is_usual(c)) {
+        return TABELLA_TOO_LARGE;
+    }
+    uint32_t *nothing = calloc(c->width, sizeof *nothing);
+    if (nothing == NULL) {
+        return TABELLA_NO_MEMORY;
+    }
+    for (uint32_t y = 0; y < c->height; ++y) {
+        tab_store_row(nothing, c->width, t->bytes, t->is_blue_first, t->is_opaque, t->pixels + y * t->stride);
+    }
+    free(nothing);
+    t->pixels += f.top * t->stride + (size_t)f.left * t->bytes;
+    t->width = f.coded.width;
+    t->height = f.coded.height;
+    return tab_read_coded(&f.coded, options, t);
+}
+
 tabella_status tabella_read(const uint8_t *file, size_t size, const tabella_options *options, tabella_layout layout,
                             uint8_t *pixels, size_t stride) {
-    target t = {.pixels = pixels, .stride = stride};
-    if (file == NULL || pixels == NULL || !describe(layout, &t)) {
+    tab_target t = {.pixels = pixels, .stride = stride};
+    if (file == NULL || pixels == NULL || !tab_target_describe(layout, &t)) {
         return TABELLA_BAD_ARGUMENT;
     }
     tab_container c;
@@ -316,21 +358,21 @@ tabella_status tabella_read(const uint8_t *file, size_t size, const tabella_opti
     if (status != TABELLA_OK) {
         return status;
     }
-    if (c.is_animation || c.still.is_lossy) {
-        return TABELLA_UNSUPPORTED;
+    if (stride < (size_t)c.width * t.bytes) {
+        return TABELLA_BAD_ARGUMENT;
+    }
+    if (c.is_animation) {
+        return read_first_frame(&c, options, &t);
     }
     t.width = c.width;
     t.height = c.height;
-    if (stride < (size_t)t.width * t.bytes) {
-        return TABELLA_BAD_ARGUMENT;
-    }
-    return read_picture(&c.still, options, &t);
+    return tab_read_coded(&c.still, options, &t);
 }
 
 tabella_status tabella_read_new(const uint8_t *file, size_t size, const tabella_options *options, tabella_layout layout,
                                 uint8_t **pixels, tabella_info *info) {
-    target t = {0};
-    if (file == NULL || pixels == NULL || !describe(layout, &t)) {
+    tab_target t = {0};
+    if (file == NULL || pixels == NULL || !tab_target_describe(layout, &t)) {
         return TABELLA_BAD_ARGUMENT;
     }
     tabella_info found;
@@ -338,8 +380,8 @@ tabella_status tabella_read_new(const uint8_t *file, size_t size, const tabella_
     if (status != TABELLA_OK) {
         return status;
     }
-    if (!found.can_read) {
-        return TABELLA_UNSUPPORTED;
+    if (found.width > MOST_SIDE || found.height > MOST_SIDE) {
+        return TABELLA_TOO_LARGE;
     }
     const size_t stride = (size_t)found.width * t.bytes;
     uint8_t *made = malloc(stride * found.height);
@@ -379,7 +421,7 @@ const char *tabella_status_text(tabella_status status) {
     case TABELLA_DAMAGED:
         return "the file is damaged";
     case TABELLA_UNSUPPORTED:
-        return "the file is lossy or moves, which this library does not read";
+        return "the file is lossy, which this library does not read";
     }
     return "unknown";
 }
