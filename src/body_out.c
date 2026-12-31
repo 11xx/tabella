@@ -217,7 +217,8 @@ static bool learn_unchanged(subject *s) {
     tab_search search = search_in(s->v, s, &s->ways[(s->colours != NULL) ? INDEXED : LESS_GREEN], &usual);
     search.cache_bits = most_cache;
     uint32_t count = 0;
-    tab_token *tokens = tab_search_all(&search, &count);
+    void *memory;
+    const tab_token *tokens = tab_search_all(&search, &count, &memory);
     bool is_fine =
         tokens != NULL && tab_out_reserve(&o, 8) && (s->colours == NULL || tab_palette_write(&o, s->colours, false));
     if (is_fine) {
@@ -227,7 +228,7 @@ static bool learn_unchanged(subject *s) {
         is_fine = !ways[k].is_open || learn_from(&ways[k].look, &search, tokens, count, s->times);
     }
     ways[INDEXED].look.bits += (double)bits_in(&o) / s->times;
-    free(tokens);
+    free(memory);
     free(o.start);
     return is_fine;
 }
@@ -255,10 +256,11 @@ static bool learn_changed(tab_pool *pool, subject *s, way *w) {
         search.size = LESSON;
     }
     uint32_t count = 0;
-    tab_token *tokens = tab_search_all(&search, &count);
+    void *memory;
+    const tab_token *tokens = tab_search_all(&search, &count, &memory);
     const bool is_fine = tokens != NULL && learn_from(&w->look, &search, tokens, count, s->times);
     w->look.bits += (double)bits_in(&w->head);
-    free(tokens);
+    free(memory);
     return is_fine;
 }
 
