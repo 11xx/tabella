@@ -12,15 +12,9 @@ typedef struct tab_stream {
     tab_groups groups;
 } tab_stream;
 
-/*
- * Reads pixels as they are coded, with alpha at the top, then red, green and blue. *done is how many are there; it stops
- * at the first one of a row behind most, or in the middle of a copy. The cache has 1 << cache_bits entries.
- */
-tab_result tab_read_pixels(tab_in *in, const tab_stream *s, uint32_t *cache, uint32_t *done, uint32_t most,
-                           uint32_t *out);
-
-/* Colours as they shall stand in memory, for pixels that need nothing else. */
+/* Pixels as they shall stand in memory. */
 typedef struct tab_paint {
+    bool is_coded; /* as they are coded, with alpha at the top, then red, green and blue: the rest says the same */
     uint32_t bytes; /* of a pixel, 3 or 4 */
     const uint32_t *colours; /* 256 by the green of a pixel, or null */
     bool adds_green; /* to red and blue, when there are no colours to look up */
@@ -28,11 +22,25 @@ typedef struct tab_paint {
     uint32_t always; /* bits that are always set */
 } tab_paint;
 
+/* Where pixels go, which follow without gaps. All those that may be copied are still there. */
+typedef struct tab_span {
+    uint8_t *next;
+    const uint8_t *end; /* of the memory, which has room for a copy that goes on behind the last pixel asked for */
+    uint32_t done; /* pixels of the picture before next */
+} tab_span;
+
+enum {
+    TAB_FARTHEST = 1 << 20, /* pixels that a copy may look back */
+    TAB_LONGEST = 4096,
+};
+
 /*
- * Reads a whole image into rows that follow without gaps. With a cache there are no colours to look up, and alpha is
- * stored or 255 everywhere. The cache is empty, and has room as above.
+ * Reads until most pixels are done, or some more in the middle of a copy. The cache is empty at first and has
+ * 1 << cache_bits entries; then there are no colours to look up. When alpha is not stored, a pixel with another one
+ * than 255 is unfit, as the cache would need it.
  */
-tab_result tab_read_painted(tab_in *in, const tab_stream *s, const tab_paint *paint, uint32_t *cache, uint8_t *out);
+tab_result tab_read_pixels(tab_in *in, const tab_stream *s, const tab_paint *paint, uint32_t *cache, tab_span *span,
+                           uint32_t most);
 
 static inline uint32_t tab_paint_of(const tab_paint *p, uint32_t argb) {
     const uint32_t green = argb >> 8U & 255U;

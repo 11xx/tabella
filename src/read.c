@@ -10,7 +10,8 @@
 enum {
     HEADER = 5, /* bytes at the start of the pixels' chunk */
     MOST_SIDE = TABELLA_MOST_SIDE + 1, /* readers can go one further than writers */
-    BAND = 16, /* rows that are read before they are restored, while they are still at hand */
+    BAND_PIXELS = 1 << 14, /* that are read before they are restored, while they are still at hand */
+    WINDOW = 2 * TAB_FARTHEST, /* coded pixels that are kept of a large picture */
     SPARE = 16, /* pixels behind those of a row */
 };
 
@@ -92,12 +93,14 @@ static tab_result read_cache_bits(reader *r, uint32_t *bits) {
     return TAB_FINE;
 }
 
+static const tab_paint as_coded = {.is_coded = true, .bytes = 4, .red_at = 16, .green_at = 8, .alpha_at = 24};
+
 /* Reads one of the small images that say something about the picture. */
 static tab_result read_small(reader *r, uint32_t width, uint32_t height, uint32_t **out) {
     tab_stream s = {.width = width, .height = height, .groups = {.most = r->memory}};
     tab_result result = read_cache_bits(r, &s.cache_bits);
     if (result == TAB_FINE) {
-        result = tab_groups_read(&s.groups, &r->in, 1, s.cache_bits, width * height);
+        result = tab_groups_read(&s.groups, &r->in, 1, s.cache_bits);
     }
     if (result == TAB_FINE) {
         *out = take_words(r, (size_t)width * height);
@@ -105,8 +108,8 @@ static tab_result read_small(reader *r, uint32_t width, uint32_t height, uint32_
     }
     if (result == TAB_FINE) {
         memset(r->cache, 0, sizeof r->cache);
-        uint32_t done = 0;
-        result = tab_read_pixels(&r->in, &s, r->cache, &done, width * height, *out);
+        tab_span span = {.next = (uint8_t *)*out, .end = (uint8_t *)(*out + (size_t)width * height)};
+        result = tab_read_pixels(&r->in, &s, &as_coded, r->cache, &span, width * height);
     }
     tab_groups_free(&s.groups);
     return result;
@@ -182,25 +185,15 @@ static tab_result read_stream(reader *r, tab_stream *s, uint32_t **tiles) {
     }
     if (result == TAB_FINE) {
         s->groups.most = r->memory;
-        result = tab_groups_read(&s->groups, &r->in, groups, s->cache_bits, s->width * s->height);
+        result = tab_groups_read(&s->groups, &r->in, groups, s->cache_bits);
     }
     return result;
 }
 
-/* Whether no code has another alpha than 255. */
-static bool is_solid(const tab_groups *g) {
-    for (uint32_t i = 0; i < g->count; ++i) {
-        const tab_table t = g->at[i].alpha;
-        if (t.mask != 0U || g->entries[t.first] >> 16U != 255U) {
-            return false;
-        }
-    }
-    return true;
-}
 
 /*
- * Whether each pixel can be stored for good as soon as it is read, so that copies are made among stored ones. A cache
- * needs coded pixels, which have to follow from the stored ones.
+ * Whether pixels can be stored for good as soon as they are read, so that copies are made among stored ones. A cache
+ * needs coded pixels, which have to follow from the stored ones; if alpha is lost, it has to be 255.
  */
 static bool is_direct(const reader *r, const tab_stream *s, const tab_target *t) {
     const tab_changes *c = &r->changes;
@@ -208,7 +201,18 @@ static bool is_direct(const reader *r, const tab_stream *s, const tab_target *t)
                           (c->at[0].kind != TAB_COLOURS || c->at[0].bits != 0U || s->cache_bits != 0U))) {
         return false;
     }
-    return s->cache_bits == 0U || !t->is_opaque || is_solid(&s->groups);
+    for (uint32_t i = 0; s->cache_bits != 0U && t->is_opaque && i < s->groups.count; ++i) {
+        if (!s->groups.at[i].has_one_alpha) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static tab_result read_whole(reader *r, const tab_stream *s, const tab_paint *paint, uint8_t *out) {
+    const uint32_t size = s->width * s->height;
+    tab_span span = {.next = out, .end = out + (size_t)size * paint->bytes};
+    return tab_read_pixels(&r->in, s, paint, r->cache, &span, size);
 }
 
 static tab_result read_directly(reader *r, const tab_stream *s, const tab_target *t) {
@@ -221,7 +225,6 @@ static tab_result read_directly(reader *r, const tab_stream *s, const tab_target
         .alpha_at = t->is_opaque ? 32 : 24,
         .always = t->is_opaque ? 0xFF000000U : 0U,
     };
-    memset(r->cache, 0, sizeof r->cache);
     uint32_t colours[256];
     if (r->changes.count == 1U && r->changes.at[0].kind == TAB_COLOURS) {
         paint.adds_green = false;
@@ -232,7 +235,7 @@ static tab_result read_directly(reader *r, const tab_stream *s, const tab_target
     }
     const size_t row = (size_t)t->width * t->bytes;
     if (t->stride == row) {
-        return tab_read_painted(&r->in, s, &paint, r->cache, t->pixels);
+        return read_whole(r, s, &paint, t->pixels);
     }
     if (row * t->height > r->memory) {
         return TAB_FULL;
@@ -241,7 +244,7 @@ static tab_result read_directly(reader *r, const tab_stream *s, const tab_target
     if (whole == NULL) {
         return TAB_FULL;
     }
-    const tab_result result = tab_read_painted(&r->in, s, &paint, r->cache, whole);
+    const tab_result result = read_whole(r, s, &paint, whole);
     for (uint32_t y = 0; result == TAB_FINE && y < t->height; ++y) {
         memcpy(t->pixels + y * t->stride, whole + y * row, row);
     }
@@ -249,26 +252,61 @@ static tab_result read_directly(reader *r, const tab_stream *s, const tab_target
     return result;
 }
 
+/* Makes room for more pixels behind those that can still be copied. */
+static void slide(tab_span *span, uint32_t *window, const uint32_t **row) {
+    const uint32_t *next = (const uint32_t *)(const void *)span->next;
+    const uint32_t *from = next - TAB_FARTHEST;
+    if (*row < next && *row < from) {
+        from = *row;
+    }
+    const size_t kept = (size_t)(next - from);
+    memmove(window, from, kept * sizeof *window);
+    *row = window + (*row - from);
+    span->next = (uint8_t *)(window + kept);
+}
+
+/* Restores rows soon after they are read. Of the coded pixels only those are kept that may still be copied. */
 static tab_result read_and_restore(reader *r, const tab_stream *s, const tab_target *t) {
-    uint32_t *coded = take_words(r, (size_t)s->width * s->height);
+    const size_t size = (size_t)s->width * s->height;
+    const uint32_t band = (s->width < BAND_PIXELS) ? BAND_PIXELS / s->width : 1U;
+    const size_t step = (size_t)band * s->width + TAB_LONGEST + SPARE;
+    const size_t room = (size < WINDOW) ? size : WINDOW;
+    uint32_t *window = take_words(r, room);
     uint32_t *row = take_words(r, (size_t)t->width + SPARE);
-    tab_result result = (coded != NULL && row != NULL) ? TAB_FINE : TAB_FULL;
-    memset(r->cache, 0, sizeof r->cache);
-    uint32_t done = 0;
+    tab_result result = (window != NULL && row != NULL) ? TAB_FINE : TAB_FULL;
+    tab_span span = {.next = (uint8_t *)window, .end = (uint8_t *)window + room * sizeof *window};
+    const uint32_t *coded = window;
     for (uint32_t y = 0; result == TAB_FINE && y < s->height;) {
-        const uint32_t end = (s->height - y < BAND) ? s->height : y + BAND;
-        if (done < end * s->width) {
-            result = tab_read_pixels(&r->in, s, r->cache, &done, end * s->width, coded);
+        const uint32_t end = (s->height - y < band) ? s->height : y + band;
+        if (span.done < size && (size_t)(span.end - span.next) / sizeof *window < step && room < size) {
+            slide(&span, window, &coded);
         }
-        for (; result == TAB_FINE && y < end; ++y) {
-            memcpy(row, coded + (size_t)y * s->width, (size_t)s->width * sizeof *row);
+        if (span.done < end * s->width) {
+            result = tab_read_pixels(&r->in, s, &as_coded, r->cache, &span, end * s->width);
+        }
+        for (; result == TAB_FINE && y < end; ++y, coded += s->width) {
+            memcpy(row, coded, (size_t)s->width * sizeof *row);
             tab_restore_row(&r->changes, y, row);
             tab_store_row(row, t->width, t->bytes, t->is_blue_first, t->is_opaque, t->pixels + y * t->stride);
         }
     }
     free(row);
-    free(coded);
+    free(window);
     return result;
+}
+
+static tab_result read_pixels(reader *r, const tab_stream *s, const tab_target *t) {
+    const tab_in begin = r->in;
+    memset(r->cache, 0, sizeof r->cache);
+    if (is_direct(r, s, t)) {
+        const tab_result result = read_directly(r, s, t);
+        if (result != TAB_UNFIT) {
+            return result;
+        }
+        r->in = begin;
+        memset(r->cache, 0, sizeof r->cache);
+    }
+    return read_and_restore(r, s, t);
 }
 
 tabella_status tab_read_coded(const tab_coded *c, const tabella_options *options, const tab_target *t) {
@@ -291,7 +329,7 @@ tabella_status tab_read_coded(const tab_coded *c, const tabella_options *options
         result = read_stream(r, &s, &tiles);
     }
     if (result == TAB_FINE) {
-        result = is_direct(r, &s, t) ? read_directly(r, &s, t) : read_and_restore(r, &s, t);
+        result = read_pixels(r, &s, t);
     }
     const bool is_over = tab_in_is_over(&r->in);
     tab_groups_free(&s.groups);
@@ -307,6 +345,7 @@ tabella_status tab_read_coded(const tab_coded *c, const tabella_options *options
     case TAB_FULL:
         return (memory != 0U) ? TABELLA_TOO_LARGE : TABELLA_NO_MEMORY;
     case TAB_BROKEN:
+    case TAB_UNFIT:
         break;
     }
     (void)is_over;
