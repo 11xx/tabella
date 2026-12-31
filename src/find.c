@@ -20,7 +20,7 @@ enum {
     MOST_LENGTH = 4096,
     MOST_DISTANCE = (1 << 20) - TAB_NEAR_CODES,
     PLACE_BITS = 28, /* enough for every pixel of the largest picture */
-    DENSE = 48, /* edges in a word of marks, from which on few keys count in a noisy picture */
+    DENSE = 32, /* edges in a word of marks, from which on few keys count in a noisy picture */
     /* One of so many keys counts even so, as a power of two, and in a photograph. */
     FEW = 3,
     FEWER = 7,
