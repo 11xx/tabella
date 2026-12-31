@@ -10,7 +10,7 @@ bool tab_out_reserve(tab_out *o, size_t bytes) {
     if (o->has_failed) {
         return false;
     }
-    const size_t used = (o->start != NULL) ? (size_t)(o->bits.next - o->start) : 0U;
+    const size_t used = tab_out_size(o);
     if (o->room - used >= bytes + SPARE && o->start != NULL) {
         return true;
     }
@@ -24,6 +24,25 @@ bool tab_out_reserve(tab_out *o, size_t bytes) {
     o->room = room;
     o->bits.next = start + used;
     return true;
+}
+
+void tab_out_align(tab_out *o) {
+    if (!o->has_failed && o->bits.count != 0U) {
+        tab_bits_put(&o->bits, 0, 8U - o->bits.count);
+    }
+}
+
+void tab_out_bytes(tab_out *o, const void *from, size_t size) {
+    if (tab_out_reserve(o, size)) {
+        memcpy(o->bits.next, from, size);
+        o->bits.next += size;
+    }
+}
+
+void tab_out_number(tab_out *o, uint32_t number, uint32_t bytes) {
+    if (tab_out_reserve(o, bytes)) {
+        tab_bits_put(&o->bits, number, bytes * 8U);
+    }
 }
 
 void tab_out_append(tab_out *o, const uint8_t *from, uint64_t count) {

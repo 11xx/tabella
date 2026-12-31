@@ -13,6 +13,8 @@ enum {
     LOSSY_HEAD = 10,
     /* Bits of the chunk VP8X. */
     IS_ANIMATION = 0x02,
+    HAS_XMP = 0x04,
+    HAS_EXIF = 0x08,
     HAS_ALPHA = 0x10,
     HAS_PROFILE = 0x20,
     /* Bits of the chunk ANMF. */
@@ -226,7 +228,25 @@ tabella_status tab_container_open(const uint8_t *file, size_t size, tab_containe
     if (status != TABELLA_OK) {
         return status;
     }
+    c->all = c->rest;
     return c->is_animation ? open_animation(c) : open_still(c, is_extended);
+}
+
+void tab_container_find_notes(const tab_container *c, tab_bytes *exif, tab_bytes *xmp) {
+    *exif = (tab_bytes){0};
+    *xmp = (tab_bytes){0};
+    uint32_t missing = c->announced & (HAS_EXIF | HAS_XMP);
+    tab_chunks all = c->all;
+    chunk k;
+    while (missing != 0U && next_chunk(&all, &k) == TABELLA_OK && k.name != NULL && k.is_whole) {
+        if ((missing & HAS_EXIF) != 0U && is_named(&k, "EXIF")) {
+            *exif = k.content;
+            missing &= ~(uint32_t)HAS_EXIF;
+        } else if ((missing & HAS_XMP) != 0U && is_named(&k, "XMP ")) {
+            *xmp = k.content;
+            missing &= ~(uint32_t)HAS_XMP;
+        }
+    }
 }
 
 /* A frame that holds no picture has no pixels then. */

@@ -26,7 +26,7 @@ typedef struct layout {
 
 static void add_number(layout *l, uint32_t number, uint32_t bytes) {
     for (uint32_t i = 0; i < bytes; ++i) {
-        l->bytes[l->size++] = (uint8_t)((uint64_t)number >> (8U * i));
+        l->bytes[l->size++] = (i < 4U) ? (uint8_t)(number >> (8U * i)) : 0U;
     }
 }
 

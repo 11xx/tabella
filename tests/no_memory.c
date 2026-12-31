@@ -38,7 +38,33 @@ enum {
     HEIGHT = 700,
 };
 
+/* Writes and reads what stands beside the pixels. */
+static void check_extras(void) {
+    static uint8_t pixels[30 * 20 * 3];
+    static uint8_t notes[3000];
+    const tabella_picture picture = {.pixels = pixels, .stride = 90, .width = 30, .height = 20};
+    const tabella_extras extras = {.icc = notes, .icc_size = 2000, .exif = notes, .exif_size = 9, .xmp_size = 0};
+    const tabella_options options = {.extras = &extras};
+    int is_over = 0;
+    for (int n = 0; !is_over; ++n) {
+        uint8_t *file = NULL;
+        size_t size = 0;
+        tabella_extras *back = NULL;
+        atomic_store(&left, n);
+        tabella_status status = tabella_write(&picture, &options, &file, &size);
+        if (status == TABELLA_OK) {
+            status = tabella_read_extras(file, size, NULL, &back);
+        }
+        is_over = atomic_load(&left) >= 0;
+        atomic_store(&left, -1);
+        CHECK(status == TABELLA_OK ? back->icc_size == 2000U : status == TABELLA_NO_MEMORY && back == NULL);
+        tabella_free(back);
+        tabella_free(file);
+    }
+}
+
 int main(void) {
+    check_extras();
     uint8_t *p = __real_malloc(WIDTH * HEIGHT * 3);
     CHECK(p != NULL);
     for (int kind = 0; kind < 3; ++kind) {

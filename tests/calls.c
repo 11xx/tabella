@@ -37,6 +37,8 @@ static void write_calls(void) {
     p = good;
     p.height = TABELLA_MOST_SIDE + 1;
     CHECK(tabella_write(&p, NULL, &file, &size) == TABELLA_TOO_LARGE);
+    const tabella_extras bad = {.exif_size = 3};
+    CHECK(tabella_write(&good, &(tabella_options){.extras = &bad}, &file, &size) == TABELLA_BAD_ARGUMENT);
     CHECK(file == before && size == 7U);
 }
 

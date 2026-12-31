@@ -5,6 +5,7 @@
 
 #include <unistd.h>
 
+#include "container_out.h"
 #include "cpu.h"
 #include "guess.h"
 #include "stream_out.h"
@@ -14,7 +15,6 @@
 #endif
 
 enum {
-    HEAD = 20, /* bytes before the pixels' content */
     COLOURS = 256,
     LEAST_COLOURS = 17, /* with fewer, readers take several pixels for one */
     PLACE_BITS = 11,
@@ -203,6 +203,7 @@ typedef struct job {
     tab_marks marks;
     palette *palette;
     tab_out out;
+    bool has_alpha;
 } job;
 
 /* Room for pixels with SPARE around them, which are 0. Null without memory. */
@@ -282,14 +283,14 @@ static bool write_changes(job *j, tab_image *image) {
     return is_fine;
 }
 
-static bool write_file(job *j, const tabella_picture *picture) {
+static bool write_picture(job *j, const tabella_picture *picture) {
     const uint32_t words = tab_marks_words(j->size);
     j->memory = pixels_new(j->size);
     j->mark_memory = malloc((size_t)words * 2U * sizeof *j->mark_memory);
     j->palette = calloc(1, sizeof *j->palette);
     taking *t = malloc(sizeof *t);
     if (j->memory == NULL || j->mark_memory == NULL || j->palette == NULL || t == NULL ||
-        !tab_out_reserve(&j->out, HEAD + 8U)) {
+        !tab_out_reserve(&j->out, 8)) {
         free(t);
         return false;
     }
@@ -306,31 +307,32 @@ static bool write_file(job *j, const tabella_picture *picture) {
     free(t);
     tab_mark(j->pool, j->pixels, j->width, j->height, j->marks);
 
-    j->out.bits.next += HEAD;
-    const uint64_t has_alpha = all >> 24U != 255U;
+    j->has_alpha = all >> 24U != 255U;
     tab_bits_put(&j->out.bits,
-                 0x2FU | (uint64_t)(j->width - 1U) << 8U | (uint64_t)(j->height - 1U) << 22U | has_alpha << 36U, 40);
+                 0x2FU | (uint64_t)(j->width - 1U) << 8U | (uint64_t)(j->height - 1U) << 22U |
+                     (uint64_t)j->has_alpha << 36U,
+                 40);
     tab_image image = {0};
     return write_changes(j, &image) && tab_write_picture(j->pool, &j->out, &image) && tab_out_reserve(&j->out, 8);
 }
 
-static void put_number(uint8_t *to, uint32_t n) {
-    for (int i = 0; i < 4; ++i) {
-        to[i] = (uint8_t)(n >> (8 * i));
-    }
-}
-
-/* Fills in the head and returns the size of the file. */
-static size_t finish(tab_out *o) {
-    tab_bits_put(&o->bits, 0, 7);
-    const size_t body = (size_t)(o->bits.next - o->start) - HEAD;
-    const size_t padded = body + (body & 1U);
-    o->start[HEAD + body] = 0;
-    memcpy(o->start, "RIFF", 4);
-    put_number(o->start + 4, (uint32_t)padded + HEAD - 8U);
-    memcpy(o->start + 8, "WEBPVP8L", 8);
-    put_number(o->start + 16, (uint32_t)body);
-    return HEAD + padded;
+/* Adds the content of the chunk VP8L, up to a whole byte. Returns whether any pixel has another alpha than 255. */
+static bool write_pixels(tab_pool *pool, const tabella_picture *picture, tab_out *o) {
+    job j = {
+        .pool = pool,
+        .width = picture->width,
+        .height = picture->height,
+        .size = picture->width * picture->height,
+        .out = *o,
+    };
+    const bool is_fine = write_picture(&j, picture);
+    free(j.memory);
+    free(j.mark_memory);
+    free(j.palette);
+    *o = j.out;
+    o->has_failed = o->has_failed || !is_fine;
+    tab_out_align(o);
+    return j.has_alpha;
 }
 
 static uint32_t choose_threads(const tabella_options *options, uint32_t size) {
@@ -346,7 +348,8 @@ static uint32_t choose_threads(const tabella_options *options, uint32_t size) {
 tabella_status tabella_write(const tabella_picture *picture, const tabella_options *options, uint8_t **file,
                              size_t *size) {
     if (picture == NULL || file == NULL || size == NULL || picture->pixels == NULL || picture->width == 0U ||
-        picture->height == 0U || (unsigned)picture->layout > TABELLA_BGR) {
+        picture->height == 0U || (unsigned)picture->layout > TABELLA_BGR ||
+        (options != NULL && !tab_extras_are_sound(options->extras))) {
         return TABELLA_BAD_ARGUMENT;
     }
     const uint32_t bytes = (picture->layout == TABELLA_RGB || picture->layout == TABELLA_BGR) ? 3U : 4U;
@@ -356,20 +359,24 @@ tabella_status tabella_write(const tabella_picture *picture, const tabella_optio
     if (picture->stride < (size_t)picture->width * bytes) {
         return TABELLA_BAD_ARGUMENT;
     }
-    job j = {.width = picture->width, .height = picture->height, .size = picture->width * picture->height};
-    j.pool = tab_pool_open(choose_threads(options, j.size));
-    const bool is_fine = j.pool != NULL && write_file(&j, picture);
-    tab_pool_close(j.pool);
-    free(j.memory);
-    free(j.mark_memory);
-    free(j.palette);
-    if (!is_fine) {
-        free(j.out.start);
+    tab_pool *pool = tab_pool_open(choose_threads(options, picture->width * picture->height));
+    if (pool == NULL) {
         return TABELLA_NO_MEMORY;
     }
-    const size_t made = finish(&j.out);
-    uint8_t *less = realloc(j.out.start, made);
-    *file = (less != NULL) ? less : j.out.start;
-    *size = made;
-    return TABELLA_OK;
+    const tabella_extras *extras = (options != NULL) ? options->extras : NULL;
+    const bool is_extended = !tab_extras_are_empty(extras);
+    tab_out o = {0};
+    if (is_extended) {
+        tab_extended_begin(&o, picture->width, picture->height, extras);
+    } else {
+        tab_simple_begin(&o);
+    }
+    const size_t start = tab_chunk_begin(&o, "VP8L");
+    const bool has_alpha = write_pixels(pool, picture, &o);
+    tab_pool_close(pool);
+    tab_chunk_end(&o, start);
+    if (is_extended && has_alpha) {
+        tab_extended_say(&o, TAB_HAS_ALPHA);
+    }
+    return tab_file_end(&o, extras, file, size);
 }

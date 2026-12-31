@@ -8,6 +8,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     tabella_info info;
+    tabella_extras *extras = NULL;
+    if (tabella_read_extras(data, size, NULL, &extras) == TABELLA_OK) {
+        CHECK(extras->icc_size + extras->exif_size + extras->xmp_size < size);
+    }
+    tabella_free(extras);
     if (tabella_read_info(data, size, &info) != TABELLA_OK || (uint64_t)info.width * info.height > 1U << 18U) {
         return 0;
     }

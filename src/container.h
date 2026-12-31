@@ -53,11 +53,15 @@ typedef struct tab_container {
     uint32_t background; /* alpha at the top, then red, green and blue */
     tab_bytes profile;
     tab_coded still; /* the picture of a file that is no animation */
+    tab_chunks all; /* but for the header of an extended file */
     tab_chunks rest; /* what follows the still picture, or the frames of an animation and what follows them */
 } tab_container;
 
 /* Reads up to the still picture or the first frame, so that the first part of a file may do. */
 tabella_status tab_container_open(const uint8_t *file, size_t size, tab_container *c);
+
+/* Finds EXIF and XMP wherever they are, as far as the header of an extended file announces them and the file goes. */
+void tab_container_find_notes(const tab_container *c, tab_bytes *exif, tab_bytes *xmp);
 
 /* Goes to the next frame of an animation. Behind the last one, the frame has no pixels. */
 tabella_status tab_container_next(tab_container *c, tab_frame *frame);
