@@ -24,11 +24,15 @@ A frame of a WebP animation is a picture of its own that covers a rectangle of t
 
 ## Reading
 
-The bits of a WebP file have to be read in order, so one thread does it.
+The bits of a WebP file have to be read in order, so one thread does it. (`pixels_in.c`)
 
-- When each pixel can be restored by itself, it is stored for good at once, in the order of colours that the caller wants. Copies are made among finished pixels.
-- Red and blue are looked up together, with 11 bits. Most pixels take two steps through the tables in place of three.
-- Pictures with guesses are read 16 rows at a time and restored while these are still in the cache of the processor.
+- When each pixel can be restored by itself, it is stored for good at once, in the order of colours that the caller wants. Copies are made among finished pixels. (`rows_in.c`)
+- Each group of tiles has its own codes, and a row of tiles visits many groups. The tables of a group look at 7 to 9 bits and take 4 KB in all, so that they stay in the nearest cache. Longer codes go on in another table. (`codes_in.c`)
+- Pixels that were copied go into the colour cache eight at a time. To put the newest ones there twice changes nothing, so an uneven rest is done together with the pixels before it.
+- Pictures with guesses are read some rows at a time and restored while these are still in the cache of the processor. Of the coded pixels only those are kept that a copy can still reach, 8 MB at most. (`rows_in.c`, `restore.c`)
+- A guess often needs the pixel to the left, and a mean rounds down where processors round up. With all colours turned into their complements the processor's way is the right one, in one step.
+
+A second thread helps in two ways. It restores rows while the first one reads those that follow. Where nothing has to be restored, it asks the system for the memory of pixels that are yet to come, which in a new process takes longer than to read them. (`fresh.c`)
 
 `container.c` finds the parts of a file, and no other part of the library looks at chunks. `player.c` lays the frames of an animation over each other on a canvas of its own and copies what changed to the caller. Where the format does not say how to round, it does as libwebp.
 
