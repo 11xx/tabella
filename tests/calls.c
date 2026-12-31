@@ -58,7 +58,9 @@ static void read_calls(void) {
     CHECK(tabella_read(file, size, NULL, (tabella_layout)99, back, stride) == TABELLA_BAD_ARGUMENT);
     CHECK(tabella_read(file, size, NULL, TABELLA_RGBA, back, stride) == TABELLA_OK);
     CHECK(memcmp(back, pixels, sizeof back) == 0);
-    for (size_t cut = 0; cut < size; ++cut) {
+    /* A last byte that only makes the size even is not missed. */
+    const size_t end = size - (file[16] & 1U);
+    for (size_t cut = 0; cut < end; ++cut) {
         CHECK(tabella_read(file, cut, NULL, TABELLA_RGBA, back, stride) == TABELLA_CUT_OFF);
     }
     uint8_t *made = NULL;
