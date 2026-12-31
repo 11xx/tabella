@@ -82,6 +82,46 @@ def pixels_of(path):
     return out
 
 
+def profile_for(space, more=b""):
+    """As much of a colour profile as programs look at."""
+    size = 128 + len(more)
+    return (
+        struct.pack(">I4sI4s4s4s12s4s", size, b"none", 0x02100000, b"mntr", space, b"XYZ ", b"", b"acsp")
+        + bytes(88)
+        + more
+    )
+
+
+def moving(path, frames, *before, kind=2, depth=8, still=None):
+    """An animation of full frames of one colour each, as (colour, time, times a second)."""
+    size = WIDTH * SAMPLES[kind] * depth // 8
+
+    def packed(value):
+        return zlib.compress((b"\0" + bytes((value,)) * size) * HEIGHT, 0)
+
+    parts, number = [], 0
+    if still is not None:
+        parts.append((b"IDAT", packed(still)))
+    for i, (value, time, each) in enumerate(frames):
+        parts.append((b"fcTL", struct.pack(">IIIIIHHBB", number, WIDTH, HEIGHT, 0, 0, time, each, 0, 0)))
+        number += 1
+        if i == 0 and still is None:
+            parts.append((b"IDAT", packed(value)))
+        else:
+            parts.append((b"fdAT", struct.pack(">I", number) + packed(value)))
+            number += 1
+    head = struct.pack(">IIBBBBB", WIDTH, HEIGHT, depth, kind, 0, 0, 0)
+    count = struct.pack(">II", len(frames), 3)
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + b"".join(
+            chunk(*c)
+            for c in [(b"IHDR", head), (b"acTL", count), *before, *parts, (b"tEXt", b"a\0end"), (b"IEND", b"")]
+        )
+    )
+    return path
+
+
 def run(*args, **more):
     done = subprocess.run([TOOL, *args], stderr=subprocess.PIPE, check=False, **{"stdout": subprocess.PIPE, **more})
     return done.returncode, done.stdout, done.stderr.decode(errors="replace")
@@ -173,9 +213,9 @@ def check_kept(place):
             "libwebp knows them",
             subprocess.run(["webpmux", "-info", there], capture_output=True, check=False).returncode == 0,
         )
-    profile = bytes(range(256)) * 600  # longer than one block of a stream
+    profile = profile_for(b"RGB ", bytes(range(256)) * 600)
     data = webp(
-        (b"VP8X", bytes((0x20,)) + parts[0][1][1:]),
+        (b"VP8X", bytes((0x28,)) + parts[0][1][1:]),
         (b"ICCP", profile),
         parts[1],
         (b"EXIF", b"Exif\0\0" + exif),
@@ -186,8 +226,13 @@ def check_kept(place):
     chunks = dict(parts_of(back))
     expect("a profile is kept in a PNG", code == 0 and zlib.decompress(chunks[b"iCCP"].split(b"\0\0", 1)[1]) == profile)
     expect("Exif is without its old head", chunks[b"eXIf"] == exif and told.endswith(b"without ABCD\n"))
+    at = data.index(b"VP8X") + 8
+    there.write_bytes(data[:at] + b"\x20" + data[at + 1 :])
+    code, told, _ = run("-f", "-o", back, there)
+    expect("Exif that the file does not announce is named", code == 0 and told.endswith(b"without EXIF, ABCD\n"))
+    there.write_bytes(data)
     code, told, _ = run("-s", "-f", "-o", back, there)
-    expect("-s drops the profile", code == 0 and b"without ABCD, ICCP" in told and b"iCCP" not in dict(parts_of(back)))
+    expect("-s drops the profile", code == 0 and b"without ICCP, ABCD" in told and b"iCCP" not in dict(parts_of(back)))
     grey = png(place / "grey.png", kind=0)
     run(grey)
     there.write_bytes(
@@ -195,6 +240,95 @@ def check_kept(place):
     )
     code, _, said = run("-f", "-o", back, there)
     expect("a profile that would not fit is refused", code == 1 and "-s" in said and run("-s", "-f", there)[0] == 0)
+
+
+def check_profiles(place):
+    """Those for red, green and blue go both ways, whatever the pixels are like."""
+    profile = profile_for(b"RGB ", b"some")
+    grey = bytes(i // 9 % 200 for i in range(WIDTH * HEIGHT) for _ in range(3))
+    there, back = place / "there.webp", place / "back.png"
+    for name, form in (("colours", {}), ("greys", {"pixels": grey})):
+        source = png(place / "source.png", (b"iCCP", b"some\0\0" + zlib.compress(profile)), (b"sRGB", b"\0"), **form)
+        code, told, _ = run("-f", "-o", there, source)
+        expect(
+            f"a profile goes along with {name}",
+            code == 0 and b"without" not in told and dict(webp_parts(there)).get(b"ICCP") == profile,
+        )
+        code, _, _ = run("-f", "-o", back, there)
+        kept = dict(parts_of(back)).get(b"iCCP", b"\0\0")
+        expect(
+            f"and back with {name}",
+            code == 0
+            and zlib.decompressobj().decompress(kept.split(b"\0\0", 1)[1]) == profile
+            and pixels_of(back) == pixels_of(source),
+        )
+        code, told, _ = run("-s", "-f", "-o", there, source)
+        expect("-s drops it", code == 0 and b"without iCCP" in told and b"ICCP" not in dict(webp_parts(there)))
+
+
+def check_moving(place):
+    source, there, back = place / "moving.png", place / "moving.webp", place / "back.png"
+    exif = b"II*\0" + bytes(9)
+    frames = [(7, 100, 1000), (7, 50, 1000), (9, 1, 10), (30, 2, 0)]
+    moving(source, frames, (b"eXIf", exif), (b"iCCP", b"a\0\0" + zlib.compress(profile_for(b"RGB "))))
+    code, told, said = run(source)
+    parts = webp_parts(there)
+    times = [int.from_bytes(d[12:15], "little") for k, d in parts if k == b"ANMF"]
+    expect("an animation becomes WebP", code == 0 and told.endswith(b"without tEXt\n") and said == "")
+    expect("with its times and loops", times == [150, 100, 20] and dict(parts)[b"ANIM"][4:] == b"\3\0")
+    expect("and what it says", dict(parts)[b"EXIF"] == exif and dict(parts)[b"ICCP"] == profile_for(b"RGB "))
+    code, told, _ = run("-o", back, there)
+    parts = parts_of(back)
+    times = [d[20:24] for k, d in parts if k == b"fcTL"]
+    expect("and PNG again", code == 0 and b"without" not in told and dict(parts)[b"acTL"] == struct.pack(">II", 3, 3))
+    expect(
+        "with the same times",
+        [a * 1000 // b for a, b in (struct.unpack(">HH", t) for t in times)] == [150, 100, 20],
+    )
+    expect("and the same words", dict(parts)[b"eXIf"] == exif and b"iCCP" in dict(parts))
+    data = there.read_bytes()
+    at = data.index(b"ANIM") + 8
+    there.write_bytes(data[:at] + b"\xff" * 4 + data[at + 4 :])
+    code, told, _ = run("-f", "-o", back, there)
+    expect("a background is named", code == 0 and told.endswith(b"without the background colour\n"))
+    code, told, _ = run("-f", "-o", there, moving(source, [(7, 1, 30), (9, 1, 30)], still=200))
+    expect(
+        "so are rounded times and a picture that is not shown",
+        code == 0 and told.endswith(b"without tEXt, parts of milliseconds, the still picture\n"),
+    )
+    data = moving(source, [(7, 1, 10), (9, 1, 10)]).read_bytes()
+    source.write_bytes(data.replace(*(chunk(b"acTL", struct.pack(">II", n, 3)) for n in (2, 0))))
+    code, told, _ = run("-f", "-o", there, source)
+    expect("one of no frames is a picture", code == 0 and told.endswith(b"without acTL, fcTL, fdAT, tEXt\n"))
+    there.unlink()
+    whole = moving(source, [(7, 1, 10), (9, 1, 10), (11, 1, 10)]).read_bytes()
+    many = whole.replace(chunk(b"acTL", struct.pack(">II", 3, 3)), chunk(b"acTL", struct.pack(">II", 3, 65536)))
+    for name, content in (
+        ("short frames that are alike", moving(source, [(7, 1, 100), (7, 1, 100), (9, 1, 10)]).read_bytes()),
+        ("16 bits", moving(source, [(7, 1, 10), (9, 1, 10)], depth=16).read_bytes()),
+        ("an early end", whole[: -len(whole) // 4]),
+        ("more rounds than WebP can say", many),
+    ):
+        source.write_bytes(content)
+        code, _, said = run(source)
+        expect(f"an animation with {name} is refused", code == 1 and said != "" and not there.exists())
+    names = [bytes((97 + i, 98, 67, 100)) for i in range(26)]
+    code, told, _ = run(png(place / "many.png", *((n, b"") for n in names)))
+    expect("a long list says that it is cut", code == 0 and told.endswith(b" and more\n"))
+
+
+def check_hint(place):
+    """The head of a stream may say that there is no alpha where there is some."""
+    clear = bytes((i // 4 // 9 * 7 + i % 4 * 40) % 256 for i in range(WIDTH * HEIGHT * 4))
+    source, there, back = png(place / "clear.png", kind=6, pixels=clear), place / "clear.webp", place / "back.png"
+    run(source)
+    stream = bytearray(dict(webp_parts(there))[b"VP8L"])
+    expect("the hint is there", stream[4] & 0x10 != 0)
+    stream[4] &= 0xEF
+    there.write_bytes(webp((b"VP8L", bytes(stream))))
+    expect(
+        "alpha is kept whatever the head says", run("-o", back, there)[0] == 0 and pixels_of(back) == pixels_of(source)
+    )
 
 
 def check_colours(place):
@@ -213,6 +347,11 @@ def check_colours(place):
         "code": [(b"cICP", bytes((9, 16, 0, 1)))],
         "profile": [(b"iCCP", b"a\0\0" + zlib.compress(b"p"))],
         "code beside a mark": [(b"cICP", bytes((12, 13, 0, 1))), (b"sRGB", b"\0")],
+        "code beside a sound profile": [
+            (b"cICP", bytes((9, 16, 0, 1))),
+            (b"iCCP", b"a\0\0" + zlib.compress(profile_for(b"RGB "))),
+        ],
+        "profile for greys": [(b"iCCP", b"a\0\0" + zlib.compress(profile_for(b"GRAY")))],
         "profile beside a mark": [(b"sRGB", b"\0"), (b"iCCP", b"a\0\0" + zlib.compress(b"p"))],
     }
     made = place / "made.webp"
@@ -373,7 +512,17 @@ def check_names(place):
     expect("--help helps", run("--help")[0] == 0 and run("--help")[1].startswith(b"usage"))
 
 
-for check in (check_usual, check_kept, check_colours, check_refused, check_places, check_names):
+for check in (
+    check_usual,
+    check_kept,
+    check_profiles,
+    check_moving,
+    check_hint,
+    check_colours,
+    check_refused,
+    check_places,
+    check_names,
+):
     with tempfile.TemporaryDirectory() as made_folder:
         check(pathlib.Path(made_folder))
 print("\n".join(mistakes) if mistakes else "the tool does what it should")

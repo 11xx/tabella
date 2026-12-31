@@ -72,8 +72,9 @@ The checks on GitHub run all this with gcc and clang on x86-64 and ARM, and the 
 
 `tabella picture.png` (`tools/`) is a program of its own that uses the library like any other, and pagella for PNG.
 
-- A WebP file without a profile is sRGB. PNG files that say that they have other colours are refused, unless `-s` takes them for sRGB. The profile of a WebP file goes into the PNG file.
+- A WebP file without a profile is sRGB. PNG files that say that they have other colours are refused, unless they say so with a profile, which goes along in both directions, or `-s` takes them for sRGB.
 - Exif and XMP go along in both directions. All else is dropped and named.
-- The new file is read and compared with the old pixels. It is written beside its place, read back from there, and renamed.
+- Animations are played by one library and written by the other, with the same times in whole milliseconds. One is refused if frames of at most 10 milliseconds would be joined with others, because browsers show such frames for longer.
+- The new file is played beside the old one and compared. It is written beside its place, read back from there, and renamed.
 
 `make check-tool` gives it files of both formats, damaged ones, odd names and folders that it may not write to, and compares with libwebp where that is installed.

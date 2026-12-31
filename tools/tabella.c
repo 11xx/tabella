@@ -9,10 +9,12 @@
 
 #include "extras.h"
 #include "files.h"
+#include "film.h"
 #include "tabella.h"
 
 enum {
     USAGE = 2,
+    STRETCHED = 10, /* browsers show a frame of so many milliseconds, or fewer, for 100 */
 };
 
 /* What all tasks share. Set before the threads start. */
@@ -25,6 +27,7 @@ static struct arguments {
 static int print_usage(FILE *to) {
     (void)fputs("usage: tabella [-o place] [-f] [-n] [-s] [-j threads] picture...\n"
                 "writes each PNG picture as picture.webp, and each WebP picture as picture.png, with the same pixels\n"
+                "animations stay animations, with the same times\n"
                 "-o is the folder for the new files, or the name of the only one\n"
                 "-f replaces other files that are there already\n"
                 "-n writes nothing and says what would happen\n"
@@ -34,128 +37,132 @@ static int print_usage(FILE *to) {
     return USAGE;
 }
 
-static bool is_webp(const uint8_t *file, size_t size) {
-    return size >= 12U && memcmp(file, "RIFF", 4) == 0 && memcmp(file + 8, "WEBP", 4) == 0;
-}
+/* A writer of either format. */
+typedef struct maker {
+    const film_info *info; /* of the source; the other format is written */
+    uint32_t threads;
+    tabella_extras for_webp;
+    pagella_extras for_png;
+    tabella_animation_writer *webp;
+    pagella_animation_writer *png;
+} maker;
 
-/* The pixels on their way from one format to the other. */
-typedef struct picture {
-    uint8_t *pixels;
-    uint32_t width, height;
-    bool has_alpha;
-} picture;
-
-static size_t size_of(const picture *p) {
-    return (size_t)p->width * p->height * (p->has_alpha ? 4U : 3U);
-}
-
-/* These give null, or what went wrong. */
-static const char *read_png(const buffer *file, uint32_t threads, picture *out) {
-    const pagella_options options = {.threads = threads};
-    pagella_info info;
-    pagella_status status = pagella_read_info(file->data, file->size, &info);
-    if (status == PAGELLA_OK && info.bits == 16U) {
-        return "has 16 bits a channel, which WebP cannot have";
-    }
-    uint8_t *pixels = NULL;
-    if (status == PAGELLA_OK) {
-        status = pagella_read_new(file->data, file->size, &options, info.has_alpha ? PAGELLA_RGBA : PAGELLA_RGB,
-                                  &pixels, NULL);
-    }
-    if (status == PAGELLA_NOT_PNG) {
-        return "is neither PNG nor WebP";
-    }
-    *out = (picture){.pixels = pixels, .width = info.width, .height = info.height, .has_alpha = info.has_alpha};
+static const char *png_error(pagella_status status) {
     return (status == PAGELLA_OK) ? NULL : pagella_status_text(status);
 }
 
-static const char *read_webp(const buffer *file, uint32_t threads, picture *out) {
-    const tabella_options options = {.threads = threads};
-    tabella_info info;
-    tabella_status status = tabella_read_info(file->data, file->size, &info);
-    uint8_t *pixels = NULL;
-    if (status == TABELLA_OK) {
-        status = tabella_read_new(file->data, file->size, &options, info.has_alpha ? TABELLA_RGBA : TABELLA_RGB,
-                                  &pixels, NULL);
-    }
-    *out = (picture){.pixels = pixels, .width = info.width, .height = info.height, .has_alpha = info.has_alpha};
+static const char *webp_error(tabella_status status) {
     return (status == TABELLA_OK) ? NULL : tabella_status_text(status);
 }
 
-static const char *write_webp(const picture *p, uint32_t threads, buffer *out) {
-    const tabella_picture from = {
-        .pixels = p->pixels,
-        .stride = (size_t)p->width * (p->has_alpha ? 4U : 3U),
-        .width = p->width,
-        .height = p->height,
-        .layout = p->has_alpha ? TABELLA_RGBA : TABELLA_RGB,
-    };
-    const tabella_status status = tabella_write(&from, &(tabella_options){.threads = threads}, &out->data, &out->size);
-    return (status == TABELLA_OK) ? NULL : tabella_status_text(status);
+/* The libraries leave out an alpha that is full. What a file says about it is a hint that may be wrong. */
+static const char *write_still(const maker *m, const film *f, buffer *out) {
+    const film_info *i = m->info;
+    if (i->is_webp) {
+        const pagella_picture p = {f->pixels, f->stride, i->width, i->height, PAGELLA_RGBA};
+        const pagella_options options = {.threads = m->threads, .extras = &m->for_png};
+        return png_error(pagella_write(&p, &options, &out->data, &out->size));
+    }
+    const tabella_picture p = {f->pixels, f->stride, i->width, i->height, TABELLA_RGBA};
+    const tabella_options options = {.threads = m->threads, .extras = &m->for_webp};
+    return webp_error(tabella_write(&p, &options, &out->data, &out->size));
 }
 
-static const char *write_png(const picture *p, uint32_t threads, buffer *out) {
-    const pagella_picture from = {
-        .pixels = p->pixels,
-        .stride = (size_t)p->width * (p->has_alpha ? 4U : 3U),
-        .width = p->width,
-        .height = p->height,
-        .layout = p->has_alpha ? PAGELLA_RGBA : PAGELLA_RGB,
-    };
-    const pagella_status status = pagella_write(&from, &(pagella_options){.threads = threads}, &out->data, &out->size);
-    return (status == PAGELLA_OK) ? NULL : pagella_status_text(status);
+static const char *open_writer(maker *m) {
+    const film_info *i = m->info;
+    if (i->is_webp) {
+        const pagella_animation a = {.width = i->width, .height = i->height, .loops = i->loops};
+        const pagella_options options = {.threads = m->threads, .extras = &m->for_png};
+        return png_error(pagella_animation_writer_open(&a, &options, &m->png));
+    }
+    if (i->loops > TABELLA_MOST_LOOPS) {
+        return "is repeated more often than WebP can say";
+    }
+    const tabella_animation a = {.width = i->width, .height = i->height, .loops = i->loops};
+    const tabella_options options = {.threads = m->threads, .extras = &m->for_webp};
+    return webp_error(tabella_animation_writer_open(&a, &options, &m->webp));
 }
 
-/* Whether two pictures look the same. One may lack an alpha that is 255 everywhere in the other. */
-static bool are_same(const picture *a, const picture *b) {
-    if (a->width != b->width || a->height != b->height) {
-        return false;
+static const char *add_frame(const maker *m, const film *f) {
+    const film_info *i = m->info;
+    if (i->is_webp) {
+        const pagella_picture p = {f->pixels, f->stride, i->width, i->height, PAGELLA_RGBA};
+        return png_error(pagella_animation_writer_add(m->png, &p, f->milliseconds));
     }
-    if (a->has_alpha == b->has_alpha) {
-        return memcmp(a->pixels, b->pixels, size_of(a)) == 0;
+    const tabella_picture p = {f->pixels, f->stride, i->width, i->height, TABELLA_RGBA};
+    return webp_error(tabella_animation_writer_add(m->webp, &p, f->milliseconds));
+}
+
+/* Frames that are alike are joined, which players would notice if one of them was very short. */
+static const char *write_moving(maker *m, film *f, buffer *out) {
+    uint32_t frames = 0;
+    bool has_short = false;
+    const char *error = open_writer(m);
+    for (; error == NULL && !f->is_over; error = (error == NULL) ? next_frame(f) : error) {
+        error = add_frame(m, f);
+        has_short = has_short || f->milliseconds <= STRETCHED;
+        frames += 1U;
     }
-    const picture *four = a->has_alpha ? a : b;
-    const picture *three = a->has_alpha ? b : a;
-    const uint8_t *p = four->pixels;
-    const uint8_t *q = three->pixels;
-    for (const uint8_t *end = p + size_of(four); p < end; p += 4, q += 3) {
-        if (p[0] != q[0] || p[1] != q[1] || p[2] != q[2] || p[3] != 255U) {
-            return false;
-        }
+    if (error == NULL) {
+        error = m->info->is_webp ? png_error(pagella_animation_writer_finish(m->png, &out->data, &out->size))
+                                 : webp_error(tabella_animation_writer_finish(m->webp, &out->data, &out->size));
     }
-    return true;
+    film_info made = {0};
+    if (error == NULL) {
+        error = read_film_info(out, &made);
+    }
+    return (error == NULL && has_short && made.frames < frames) ? "has very short frames that would be joined" : error;
+}
+
+static const char *find_extras(maker *m, const buffer *old, void **said, losses *lost) {
+    if (m->info->is_webp) {
+        tabella_extras *e = NULL;
+        const char *error = webp_error(tabella_read_extras(old->data, old->size, NULL, &e));
+        *said = e;
+        return (error != NULL) ? error : extras_for_png(old, e, arguments.any_colours, &m->for_png, lost);
+    }
+    pagella_extras *e = NULL;
+    const char *error = png_error(pagella_read_extras(old->data, old->size, NULL, &e));
+    *said = e;
+    return (error != NULL) ? error
+                           : extras_for_webp(old, m->info->is_animation, e, arguments.any_colours, &m->for_webp, lost);
 }
 
 static const char *convert(const buffer *old, uint32_t threads, buffer *out, losses *lost) {
-    const bool from_webp = is_webp(old->data, old->size);
-    picture p = {0};
-    picture back = {0};
-    buffer made = {0};
-    const char *error = from_webp ? read_webp(old, threads, &p) : read_png(old, threads, &p);
-    if (error == NULL && !from_webp) {
-        error = check_png(old, arguments.any_colours);
+    film_info info;
+    const char *error = read_film_info(old, &info);
+    if (error != NULL) {
+        return error;
+    }
+    if (info.bits == 16U) {
+        return "has 16 bits a channel, which WebP cannot have";
+    }
+    maker m = {.info = &info, .threads = threads};
+    film f = {0};
+    void *said = NULL;
+    error = find_extras(&m, old, &said, lost);
+    if (error == NULL) {
+        error = open_film(old, &info, threads, &f);
     }
     if (error == NULL) {
-        error = from_webp ? write_png(&p, threads, &made) : write_webp(&p, threads, &made);
+        error = next_frame(&f);
     }
     if (error == NULL) {
-        error =
-            from_webp ? add_to_png(old, arguments.any_colours, &made, out, lost) : add_to_webp(old, &made, out, lost);
+        error = info.is_animation ? write_moving(&m, &f, out) : write_still(&m, &f, out);
     }
-    if (error == NULL) {
-        error = from_webp ? read_png(out, threads, &back) : read_webp(out, threads, &back);
-        error = (error == NULL && are_same(&p, &back)) ? NULL : "came back differently, and is not written";
+    if (error == NULL && !are_same(old, out, threads)) {
+        error = "came back differently, and is not written";
     }
-    if (from_webp) {
-        tabella_free(p.pixels);
-        pagella_free(made.data);
-        pagella_free(back.pixels);
-    } else {
-        pagella_free(p.pixels);
-        tabella_free(made.data);
-        tabella_free(back.pixels);
-    }
+    close_film(&f);
+    pagella_animation_writer_close(m.png);
+    tabella_animation_writer_close(m.webp);
+    info.is_webp ? tabella_free(said) : pagella_free(said);
     return error;
+}
+
+/* The memory of a new file belongs to the library that made it. */
+static void free_file(buffer *file) {
+    is_webp(file->data, file->size) ? tabella_free(file->data) : pagella_free(file->data);
 }
 
 static void run(task *t) {
@@ -183,7 +190,7 @@ static void run(task *t) {
             say(t, "%s %s", t->to, error);
         }
     }
-    free(made.data);
+    free_file(&made);
     free(old.data);
 }
 

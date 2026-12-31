@@ -1,23 +1,24 @@
 #ifndef TAB_EXTRAS_H
 #define TAB_EXTRAS_H
 
+#include <pagella.h>
+
 #include "files.h"
+#include "tabella.h"
 
-/* What goes wrong is told as the rest of a sentence, or null when nothing has. */
-
-/* What does not fit into the other format, by the names of its chunks. */
+/* What the other format cannot hold, mostly by the names of its chunks. */
 typedef struct losses {
     char names[128];
 } losses;
 
 /*
- * Whether a WebP file can say all that matters about how the pixels of this PNG file look, which are 8 bits and stand
- * still. A WebP file without a profile is sRGB. With any_colours, the picture is taken for that.
+ * Both turn what one format says beside the pixels into what the other one does, and name what gets lost. Colours are
+ * never lost: then these give the rest of a sentence that says so, and null otherwise. With any_colours, the pictures
+ * are taken for sRGB, which a file without a profile is. What the result points to is that which was said, or the file.
  */
-const char *check_png(const buffer *png, bool any_colours);
-
-/* The new file with the notes of the old one that it can hold: Exif and XMP, and a colour profile in a PNG file. */
-const char *add_to_webp(const buffer *png, const buffer *made, buffer *out, losses *lost);
-const char *add_to_png(const buffer *webp, bool any_colours, const buffer *made, buffer *out, losses *lost);
+const char *extras_for_webp(const buffer *png, bool is_animation, const pagella_extras *said, bool any_colours,
+                            tabella_extras *out, losses *lost);
+const char *extras_for_png(const buffer *webp, const tabella_extras *said, bool any_colours, pagella_extras *out,
+                           losses *lost);
 
 #endif
