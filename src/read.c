@@ -3,106 +3,34 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "container.h"
 #include "pixels_in.h"
 #include "restore.h"
 
 enum {
     HEADER = 5, /* bytes at the start of the pixels' chunk */
-    SIGNATURE = 0x2F,
     BAND = 16, /* rows that are read before they are restored, while they are still at hand */
     SPARE = 16, /* pixels behind those of a row */
 };
 
 #define USUAL_MEMORY (UINT64_C(256) << 20U)
 
-typedef struct chunks {
-    const uint8_t *pixels; /* the content of the chunk VP8L */
-    size_t size; /* what the file has of it */
-    bool is_whole;
-    bool has_profile;
-    bool is_other; /* lossy or moving */
-} chunks;
-
-static uint32_t number_at(const uint8_t *p) {
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8U | (uint32_t)p[2] << 16U | (uint32_t)p[3] << 24U;
-}
-
-static tabella_status find_pixels(const uint8_t *file, size_t size, chunks *out) {
-    *out = (chunks){0};
-    const size_t head = (size < 12U) ? size : 12U;
-    if (memcmp(file, "RIFF", (head < 4U) ? head : 4U) != 0 || (head > 8U && memcmp(file + 8, "WEBP", head - 8U) != 0)) {
-        return TABELLA_NOT_WEBP;
-    }
-    if (size < 12U) {
-        return TABELLA_CUT_OFF;
-    }
-    for (size_t at = 12; size - at >= 8U;) {
-        const uint8_t *chunk = file + at;
-        const uint32_t length = number_at(chunk + 4);
-        const size_t there = size - at - 8U;
-        if (memcmp(chunk, "VP8L", 4) == 0) {
-            out->pixels = chunk + 8;
-            out->is_whole = there >= length;
-            out->size = out->is_whole ? length : there;
-            return TABELLA_OK;
-        }
-        if (memcmp(chunk, "VP8 ", 4) == 0 || memcmp(chunk, "ANIM", 4) == 0 || memcmp(chunk, "ANMF", 4) == 0 ||
-            memcmp(chunk, "ALPH", 4) == 0) {
-            out->is_other = true;
-            return TABELLA_UNSUPPORTED;
-        }
-        out->has_profile = out->has_profile || memcmp(chunk, "ICCP", 4) == 0;
-        const uint64_t step = 8U + (uint64_t)length + (length & 1U);
-        if (step > size - at) {
-            return TABELLA_CUT_OFF;
-        }
-        at += (size_t)step;
-    }
-    return TABELLA_CUT_OFF;
-}
-
-/* The size of a picture that this library leaves to others, as far as its header is there. */
-static bool find_other_size(const uint8_t *file, size_t size, tabella_info *info) {
-    if (size >= 30U && memcmp(file + 12, "VP8X", 4) == 0) {
-        info->width = (number_at(file + 24) & 0xFFFFFFU) + 1U;
-        info->height = (number_at(file + 26) >> 8U) + 1U;
-        info->has_alpha = (file[20] & 0x10U) != 0U;
-        return true;
-    }
-    if (size >= 30U && memcmp(file + 12, "VP8 ", 4) == 0 && file[23] == 0x9DU && file[24] == 1U && file[25] == 0x2AU) {
-        info->width = number_at(file + 26) & 0x3FFFU;
-        info->height = number_at(file + 26) >> 16U & 0x3FFFU;
-        return true;
-    }
-    return false;
-}
-
 tabella_status tabella_read_info(const uint8_t *file, size_t size, tabella_info *info) {
     if (file == NULL || info == NULL) {
         return TABELLA_BAD_ARGUMENT;
     }
-    chunks c;
-    const tabella_status status = find_pixels(file, size, &c);
-    tabella_info found = {.has_profile = c.has_profile};
-    if (status == TABELLA_UNSUPPORTED && find_other_size(file, size, &found)) {
-        *info = found;
-        return TABELLA_OK;
-    }
+    tab_container c;
+    const tabella_status status = tab_container_open(file, size, &c);
     if (status != TABELLA_OK) {
         return status;
     }
-    if (c.size < HEADER) {
-        return c.is_whole ? TABELLA_DAMAGED : TABELLA_CUT_OFF;
-    }
-    const uint32_t bits = number_at(c.pixels + 1);
-    if (c.pixels[0] != SIGNATURE || bits >> 29U != 0U) {
-        return TABELLA_DAMAGED;
-    }
-    found.width = (bits & 0x3FFFU) + 1U;
-    found.height = (bits >> 14U & 0x3FFFU) + 1U;
-    found.has_alpha = (bits >> 28U & 1U) != 0U;
-    found.can_read = true;
-    *info = found;
+    *info = (tabella_info){
+        .width = c.width,
+        .height = c.height,
+        .has_alpha = c.has_alpha,
+        .has_profile = c.profile.size != 0U,
+        .can_read = !c.is_animation && !c.still.is_lossy,
+    };
     return TABELLA_OK;
 }
 
@@ -328,20 +256,19 @@ static tab_result read_and_restore(reader *r, const tab_stream *s, const target 
     return result;
 }
 
-static tabella_status read_picture(const chunks *c, const tabella_info *info, const tabella_options *options,
-                                   const target *t) {
+static tabella_status read_picture(const tab_coded *c, const tabella_options *options, const target *t) {
     reader *r = malloc(sizeof *r);
     if (r == NULL) {
         return TABELLA_NO_MEMORY;
     }
-    const uint64_t usual = USUAL_MEMORY + (uint64_t)info->width * info->height * 16U;
+    const uint64_t usual = USUAL_MEMORY + (uint64_t)c->width * c->height * 16U;
     const size_t memory = (options != NULL) ? options->memory : 0U;
     r->memory = (memory != 0U) ? memory : (usual < SIZE_MAX) ? (size_t)usual : SIZE_MAX;
-    r->in = (tab_in){.next = c->pixels + HEADER, .end = c->pixels + c->size};
+    r->in = (tab_in){.next = c->pixels.at + HEADER, .end = c->pixels.at + c->pixels.size};
     r->changes = (tab_changes){0};
-    tab_stream s = {.width = info->width, .height = info->height};
+    tab_stream s = {.width = c->width, .height = c->height};
     uint32_t *tiles = NULL;
-    tab_result result = read_changes(r, &s.width, info->height);
+    tab_result result = read_changes(r, &s.width, c->height);
     if (result == TAB_FINE) {
         result = read_stream(r, &s, &tiles);
     }
@@ -384,21 +311,20 @@ tabella_status tabella_read(const uint8_t *file, size_t size, const tabella_opti
     if (file == NULL || pixels == NULL || !describe(layout, &t)) {
         return TABELLA_BAD_ARGUMENT;
     }
-    tabella_info info;
-    chunks c;
-    tabella_status status = tabella_read_info(file, size, &info);
-    if (status == TABELLA_OK) {
-        status = find_pixels(file, size, &c);
-    }
+    tab_container c;
+    const tabella_status status = tab_container_open(file, size, &c);
     if (status != TABELLA_OK) {
         return status;
     }
-    t.width = info.width;
-    t.height = info.height;
+    if (c.is_animation || c.still.is_lossy) {
+        return TABELLA_UNSUPPORTED;
+    }
+    t.width = c.width;
+    t.height = c.height;
     if (stride < (size_t)t.width * t.bytes) {
         return TABELLA_BAD_ARGUMENT;
     }
-    return read_picture(&c, &info, options, &t);
+    return read_picture(&c.still, options, &t);
 }
 
 tabella_status tabella_read_new(const uint8_t *file, size_t size, const tabella_options *options, tabella_layout layout,

@@ -29,7 +29,7 @@ $(OUT)/src/%.o: src/%.c Makefile
 # These compare with libwebp, which the library does not need.
 $(OUT)/tests/%: tests/%.c $(LIBRARY) Makefile
 	@mkdir -p $(@D)
-	$(CC) $(FLAGS) $< $(LIBRARY) -o $@ -lwebp -lm
+	$(CC) $(FLAGS) $< $(LIBRARY) -o $@ -lwebpdemux -lwebp -lm
 
 $(OUT)/tests/no_memory: tests/no_memory.c $(LIBRARY) Makefile
 	@mkdir -p $(@D)
@@ -41,9 +41,11 @@ try: $(OUT)/tests/try $(OUT)/tests/time_read
 FIRST ?= 0
 RANDOM_COUNT ?= 600
 DAMAGE_COUNT ?= 300
-test: $(OUT)/random.txt $(OUT)/damage.txt $(OUT)/no_memory.txt $(OUT)/calls.txt
+CONTAINER_COUNT ?= 20000
+test: $(OUT)/random.txt $(OUT)/damage.txt $(OUT)/container.txt $(OUT)/no_memory.txt $(OUT)/calls.txt
 $(OUT)/random.txt: RUN = $(FIRST) $(RANDOM_COUNT)
 $(OUT)/damage.txt: RUN = $(FIRST) $(DAMAGE_COUNT)
+$(OUT)/container.txt: RUN = $(FIRST) $(CONTAINER_COUNT)
 $(OUT)/%.txt: $(OUT)/tests/% always
 	@$< $(RUN) > $@.part || { cat $@.part; exit 1; }
 	@mv $@.part $@
