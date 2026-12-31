@@ -140,6 +140,20 @@ static inline __m128i nearer(__m128i left, __m128i top, __m128i corner) {
     return _mm_xor_si128(top, _mm_and_si128(takes_left, _mm_xor_si128(left, top)));
 }
 
+/* The same as undo_nearer. What was coded is added to both pixels before one is chosen, so that none waits for it. */
+static TAB_AVX2 void undo_nearer_quickly(const uint32_t *above, uint32_t count, uint32_t *p) {
+    __m128i left = one(p - 1);
+    __m128i corner = one(above - 1);
+    for (uint32_t i = 0; i < count; ++i) {
+        const __m128i top = one(above + i);
+        const __m128i coded = one(p + i);
+        const __m128i takes_left = _mm_cmpgt_epi32(_mm_sad_epu8(left, corner), _mm_sad_epu8(top, corner));
+        left = _mm_blendv_epi8(_mm_add_epi8(top, coded), _mm_add_epi8(left, coded), takes_left);
+        corner = top;
+        p[i] = (uint32_t)_mm_cvtsi128_si32(left);
+    }
+}
+
 UNDO_ONE(undo_nearer, nearer)
 UNDO_ONE(undo_full, full_guess)
 UNDO_ONE(undo_half, half_guess)
@@ -211,6 +225,10 @@ UNDO(undo_half, half_guess((p - 1)[i], above[i], (above - 1)[i]))
 
 #endif
 
+enum {
+    NEARER = 11,
+};
+
 static const undo_guess guesses[GUESSES] = {
     undo_black,
     undo_left,
@@ -242,6 +260,9 @@ static void undo_guesses(const tab_change *c, uint32_t *above, uint32_t y, uint3
         p[0] = plus(p[0], above[0]);
         above[c->width] = p[0]; /* what the last pixel has to its upper right */
         const uint32_t across = tiles_across(c);
+#if TAB_X86
+        const bool has_avx2 = tab_cpu_has_avx2();
+#endif
         const uint32_t *modes = c->data + (size_t)(y >> c->bits) * across;
         for (uint32_t t = 0; t < across;) {
             const uint32_t mode = modes[t] >> 8U & 15U;
@@ -252,7 +273,11 @@ static void undo_guesses(const tab_change *c, uint32_t *above, uint32_t y, uint3
             const uint32_t from = (t != 0U) ? t << c->bits : 1U;
             const uint32_t to = (end < across) ? end << c->bits : c->width;
             if (to > from) {
-                guesses[mode](above + from, to - from, p + from);
+                undo_guess undo = guesses[mode];
+#if TAB_X86
+                undo = (mode == NEARER && has_avx2) ? undo_nearer_quickly : undo;
+#endif
+                undo(above + from, to - from, p + from);
             }
             t = end;
         }
