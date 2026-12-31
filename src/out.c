@@ -14,14 +14,14 @@ bool tab_out_reserve(tab_out *o, size_t bytes) {
     if (o->room - used >= bytes + SPARE && o->start != NULL) {
         return true;
     }
-    const size_t room = o->room + o->room / 2U + bytes + SPARE;
-    uint8_t *start = realloc(o->start, room);
+    const uint64_t room = (uint64_t)o->room + o->room / 2U + bytes + SPARE; /* may be more than 32 bits can say */
+    uint8_t *start = (room <= SIZE_MAX) ? realloc(o->start, (size_t)room) : NULL;
     if (start == NULL) {
         o->has_failed = true;
         return false;
     }
     o->start = start;
-    o->room = room;
+    o->room = (size_t)room;
     o->bits.next = start + used;
     return true;
 }
