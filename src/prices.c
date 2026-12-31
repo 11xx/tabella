@@ -223,6 +223,24 @@ static void choose_cache(lesson *l, double header, tab_look *look) {
     }
 }
 
+bool tab_is_green_shared(const uint32_t *pixels, const tab_token *tokens, uint32_t count) {
+    uint32_t n[4][256] = {{0}}; /* red and blue as they are, and less green */
+    uint32_t i = 0;
+    for (uint32_t t = 0; t < count; ++t) {
+        if (tokens[t].length == 0U || tokens[t].length == TAB_IN_CACHE) {
+            const uint32_t p = pixels[i];
+            const uint32_t green = p >> 8U;
+            n[0][p >> 16U & 255U] += 1U;
+            n[1][p & 255U] += 1U;
+            n[2][((p >> 16U) - green) & 255U] += 1U;
+            n[3][(p - green) & 255U] += 1U;
+        }
+        i += tab_pixels_of(tokens[t]);
+    }
+    return cost_of(n[2], 256, HEADER) + cost_of(n[3], 256, HEADER) <
+           cost_of(n[0], 256, HEADER) + cost_of(n[1], 256, HEADER);
+}
+
 uint32_t tab_most_cache_bits(uint32_t size) {
     uint32_t bits = TAB_CACHE_BITS;
     while (bits > STEP && 1U << bits > size) {

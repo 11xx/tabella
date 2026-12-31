@@ -6,12 +6,12 @@ libwebp tries many ways to code a picture and looks at every pixel in each. This
 
 1. **Edges.** One bit for each pixel says whether it equals the one to the left, another whether it equals the one above. On a screen, most do. Later steps jump from edge to edge by counting bits. (`marks.c`)
 2. **A sample.** A picture of more than 65,536 pixels is judged by eight parts of 16 rows. They are taken from the quietest to the noisiest places in even steps, so that a photograph in a page of text has its share. (`view.c`)
-3. **Ways.** Pixels can stay as they are, give up what red and blue share with green, become places in a palette, several of which may stand in one pixel, or be guessed from their neighbours. The sample is searched for copies in each way that is possible, and the way with the fewest bits is taken. The search also tells which size of the colour cache is best, and what each symbol costs. (`body_out.c`, `palette.c`, `prices.c`)
+3. **Ways.** Pixels can stay as they are, give up what red and blue share with green, become places in a palette, several of which may stand in one pixel, or be guessed from their neighbours. The sample is searched for copies in each way that is worth looking at, and the way with the fewest bits is taken. Where nearly half of the picture is clearly better guessed, nothing else is tried. The search also tells which size of the colour cache is best, and what each symbol costs. (`body_out.c`, `palette.c`, `prices.c`)
 4. **Guesses.** Regions of 32 by 32 pixels in which few pixels equal a neighbour are guessed as in PNG, in one of 13 ways for each tile of 4 to 32 pixels. The rest stay as they are, so that text still repeats exactly. What green says about red and blue in a tile, and red about blue, is taken off as well. (`guess.c`, `cross.c`)
 5. **Copies.** Each place where a copy could begin or end is a node, and the cheapest way from the first pixel to the last one is written. So a copy is only taken when it costs less than the pixels or the cached colours that it stands for. Copies are looked for where an edge begins, among the last places with the same pixels. While another copy goes on there, only long ones are. (`find.c`)
-6. **Codes.** Tiles are sorted into at most 24 groups by a few counts, and groups are joined while that saves bits. Then each tile moves to the group in which its symbols cost least. Each group has its own codes, whose lengths are chosen so that they and the text written with them are small together. (`groups.c`, `codes_out.c`)
+6. **Codes.** Tiles are sorted into at most 24 groups by a few counts, fewer in a small picture, and groups are joined while that saves bits. Then each tile moves to the group in which its symbols cost least. Each group has its own codes, whose lengths are chosen so that they and the text written with them are small together. (`groups.c`, `codes_out.c`)
 
-Copies are searched in strips of 128 Ki pixels, or a 64th of a larger picture, each of which may look back into the ones before. The strips are the same for any number of threads, and so is the file.
+Copies are searched in strips of 128 Ki pixels, or a 64th of a larger picture, each of which may look back into the ones before. The strips are the same for any number of threads, and so is the file. Each thread takes some strips that follow each other, and first finds out what all before them left behind. (`stream_out.c`)
 
 ## Animations
 
@@ -56,7 +56,6 @@ One thread holds two rows of blocks at a time, several hold two more than there 
 `make -j8 check` builds the library four ways: plainly, with the address and undefined behaviour sanitizers, without vector code, and with the thread sanitizer. Each build
 
 - writes random pictures, reads them with libwebp and by itself, and reads what libwebp writes of them, in all layouts;
-- reads random files that follow the standard and that no encoder makes, with every change in any order, codes of up to 15 bits and groups that no tile uses, sound and broken, as libwebp does (`tests/any_stream.h`, `tests/odd.c`);
 - lays out files from random chunks and finds the same parts as libwebp's demuxer;
 - reads lossy files of libwebp's writer with random settings, and random streams that use all that the format has, with one thread and with several, and compares with what libwebp reads;
 - plays random animations that libwebp joined from lossless and lossy frames, and has libwebp play those that it wrote, with the same pixels each time;

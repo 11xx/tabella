@@ -50,6 +50,9 @@ uint32_t tab_most_cache_bits(uint32_t size);
 bool tab_look_learn(tab_look *look, const uint32_t *pixels, uint32_t size, tab_marks marks, const tab_token *tokens,
                     uint32_t count, uint32_t times);
 
+/* Whether the pixels among the tokens take fewer bits when green is taken from red and blue. */
+bool tab_is_green_shared(const uint32_t *pixels, const tab_token *tokens, uint32_t count);
+
 static inline uint32_t tab_place_of(uint32_t pixel, uint32_t cache_bits) {
     return pixel * 0x1e35a7bdU >> (32U - cache_bits);
 }

@@ -15,8 +15,9 @@ enum {
     LEAST_EAGER = 8,
     MOST_EAGER = 32,
     PHOTO = 75, /* percent of tiles that are guessed, from which on copies are very rare */
-    CLEAR = 90, /* percent of tiles that are best guessed, from which on nothing else is tried */
-    CLOSE = 5, /* percent of tiles by which the degrees of eagerness have to differ in a small picture */
+    LESSON = 1 << 15, /* pixels that are enough to learn from when there is only one way */
+    CLEAR = 45, /* percent of tiles that are best guessed, from which on nothing else is tried */
+    CLOSE = 30, /* percent of tiles by which the degrees of eagerness have to differ in a small picture */
 };
 
 /* What is done to pixels before they are written. */
@@ -37,6 +38,9 @@ typedef struct way {
     uint32_t eagerness; /* to guess */
     bool is_open; /* it is possible, and look says what it costs */
     tab_look look;
+    /* What a picture without a sample is changed to, and the bits that say how, to be written if it is the best. */
+    tab_view made;
+    tab_out head;
 } way;
 
 enum {
@@ -45,11 +49,12 @@ enum {
 
 /* A picture or a sample of one, and what is known about it. */
 typedef struct subject {
-    const tab_view *v;
+    tab_view *v;
     const tab_palette *colours; /* or null when there are too many */
     tab_guesses guesses;
     uint32_t times; /* how many times larger the picture is */
     way ways[WAYS];
+    bool has_choice; /* more than one way is open at first */
     _Atomic bool has_failed;
 } subject;
 
@@ -120,10 +125,13 @@ static bool write_guesses(tab_out *o, const tab_guesses *g, uint32_t eagerness) 
     return is_fine;
 }
 
-/* Changes a picture and writes how. to stays empty when the pixels themselves need no change. */
+/*
+ * Changes a picture and writes how. to stays empty when equal pixels stay equal and in their places. Then the picture
+ * itself is changed, whose marks stay right.
+ */
 static bool change_picture(tab_pool *pool, tab_out *o, subject *s, const way *w, tab_view *to) {
-    const tab_view *v = s->v;
-    changing c = {.from = v, .to = to, .colours = s->colours};
+    tab_view *v = s->v;
+    changing c = {.from = v, .to = v, .colours = s->colours};
     const uint32_t bands = (v->height + BAND - 1U) / BAND;
     *to = (tab_view){0};
     if (!tab_out_reserve(o, 8)) {
@@ -133,16 +141,19 @@ static bool change_picture(tab_pool *pool, tab_out *o, subject *s, const way *w,
     case AS_THEY_ARE:
         return true;
     case LESS_GREEN:
-        if (!tab_view_open(to, v->width, v->height)) {
-            return false;
-        }
         tab_bits_put(&o->bits, 1U | 2U << 1U, 3);
         tab_pool_run(pool, bands, green_task, &c);
-        break;
+        return true;
     case INDEXED:
+        if (!tab_palette_write(o, s->colours, false)) {
+            return false;
+        }
+        tab_pool_run(pool, bands, index_task, &c);
+        return true;
     case PACKED:
-        c.bits = (w->change == PACKED) ? tab_palette_pack_bits(s->colours) : 0U;
-        if (!tab_palette_write(o, s->colours, w->change == PACKED) ||
+        c.to = to;
+        c.bits = tab_palette_pack_bits(s->colours);
+        if (!tab_palette_write(o, s->colours, true) ||
             !tab_view_open(to, (v->width + (1U << c.bits) - 1U) >> c.bits, v->height)) {
             return false;
         }
@@ -184,51 +195,68 @@ static uint64_t bits_in(const tab_out *o) {
     return (uint64_t)(o->bits.next - o->start) * 8U + o->bits.count;
 }
 
-/* Finds out what the ways cost that change nothing about which pixels are the same, with one search for all. */
+static bool learn_from(tab_look *look, const tab_search *s, const tab_token *tokens, uint32_t count, uint32_t times) {
+    return tab_look_learn(look, s->pixels, s->size, s->marks, tokens, count, times);
+}
+
+/*
+ * Finds out what the ways cost that change nothing about which pixels are the same, with one search for all. Closes the
+ * worse one of those for many colours.
+ */
 static bool learn_unchanged(subject *s) {
-    const uint32_t count = (s->colours != NULL) ? 3 : 2;
     const uint32_t most_cache = tab_most_cache_bits(s->v->size);
-    tab_look looks[3] = {
-        [AS_THEY_ARE] = {.most_cache = most_cache},
-        [LESS_GREEN] = {.most_cache = most_cache, .replace = replace_green},
-        [INDEXED] = {.replace = tab_palette_index, .context = s->colours},
-    };
+    way *ways = s->ways;
+    ways[AS_THEY_ARE].look = (tab_look){.most_cache = most_cache};
+    ways[LESS_GREEN].look = (tab_look){.most_cache = most_cache, .replace = replace_green};
+    ways[INDEXED].look = (tab_look){.replace = tab_palette_index, .context = s->colours};
     tab_out o = {0}; /* for the palette */
     tab_prices usual;
     tab_prices_guess(&usual, (s->colours != NULL) ? 8 : 18, 8, 5, 5);
     tab_search search = search_in(s->v, s, &s->ways[(s->colours != NULL) ? INDEXED : LESS_GREEN], &usual);
     search.cache_bits = most_cache;
-    const bool is_fine = tab_out_reserve(&o, 8) && tab_learn(&search, s->times, looks, count) &&
-                         (s->colours == NULL || tab_palette_write(&o, s->colours, false));
-    looks[INDEXED].bits += (double)bits_in(&o);
-    free(o.start);
-    for (uint32_t k = 0; k < count; ++k) {
-        s->ways[k].look = looks[k];
+    uint32_t count = 0;
+    tab_token *tokens = tab_search_all(&search, &count);
+    bool is_fine =
+        tokens != NULL && tab_out_reserve(&o, 8) && (s->colours == NULL || tab_palette_write(&o, s->colours, false));
+    if (is_fine) {
+        ways[tab_is_green_shared(s->v->pixels, tokens, count) ? AS_THEY_ARE : LESS_GREEN].is_open = false;
     }
+    for (uint32_t k = AS_THEY_ARE; k <= INDEXED && is_fine; ++k) {
+        is_fine = !ways[k].is_open || learn_from(&ways[k].look, &search, tokens, count, s->times);
+    }
+    ways[INDEXED].look.bits += (double)bits_in(&o);
+    free(tokens);
+    free(o.start);
     return is_fine;
 }
 
 /* Finds out what a way costs that makes other pixels. */
 static bool learn_changed(tab_pool *pool, subject *s, way *w) {
-    tab_out o = {0};
-    tab_view to = {0};
-    bool is_fine = tab_out_reserve(&o, 8) && change_picture(pool, &o, s, w, &to);
-    if (is_fine) {
-        tab_prices usual;
-        w->look = (tab_look){.most_cache = (w->change == GUESSED) ? tab_most_cache_bits(to.size) : 0U};
-        if (w->change == GUESSED) {
-            tab_prices_guess(&usual, 15, 6, 7, 5);
-        } else {
-            tab_prices_guess(&usual, 5, 5, 5, 5);
-        }
-        tab_search search = search_in(&to, s, w, &usual);
-        search.has_runs_only = search.is_noisy; /* else copies hide how much the pixels between them have in common */
-        search.cache_bits = w->look.most_cache;
-        is_fine = tab_learn(&search, s->times, &w->look, 1);
-        w->look.bits += (double)bits_in(&o);
+    if (!tab_out_reserve(&w->head, 8) || !change_picture(pool, &w->head, s, w, &w->made)) {
+        return false;
     }
-    tab_view_close(&to);
-    free(o.start);
+    tab_prices usual;
+    w->look = (tab_look){.most_cache = (w->change == GUESSED) ? tab_most_cache_bits(w->made.size) : 0U};
+    if (w->change == GUESSED) {
+        tab_prices_guess(&usual, 15, 6, 7, 5);
+    } else {
+        tab_prices_guess(&usual, 5, 5, 5, 5);
+    }
+    tab_search search = search_in(&w->made, s, w, &usual);
+    search.has_runs_only = search.is_noisy; /* else copies hide how much the pixels between them have in common */
+    search.cache_bits = w->look.most_cache;
+    if (!s->has_choice && search.size > LESSON) {
+        const uint32_t from = (search.size - LESSON) / 2U & ~63U;
+        search.pixels += from;
+        search.marks.left += from / 64U;
+        search.marks.above += from / 64U;
+        search.size = LESSON;
+    }
+    uint32_t count = 0;
+    tab_token *tokens = tab_search_all(&search, &count);
+    const bool is_fine = tokens != NULL && learn_from(&w->look, &search, tokens, count, s->times);
+    w->look.bits += (double)bits_in(&w->head);
+    free(tokens);
     return is_fine;
 }
 
@@ -236,7 +264,7 @@ static void learn_task(void *context, uint32_t worker, uint32_t index) {
     subject *s = context;
     (void)worker;
     way *w = &s->ways[index];
-    if (!w->is_open || w->change == LESS_GREEN || w->change == INDEXED) {
+    if (w->change == LESS_GREEN || w->change == INDEXED || !w->is_open) {
         return; /* AS_THEY_ARE finds out about these two as well */
     }
     tab_pool *pool = tab_pool_open(1);
@@ -259,24 +287,39 @@ static bool learn_ways(tab_pool *pool, subject *s) {
     const uint32_t most = tab_guesses_share(&s->guesses, MOST_EAGER);
     const uint32_t apart = (s->times == 1U) ? CLOSE : 0U;
     const bool is_clear = s->colours == NULL && least >= CLEAR;
-    s->ways[AS_THEY_ARE].is_open = !is_clear;
-    s->ways[LESS_GREEN].is_open = !is_clear;
+    const bool has_copies = s->colours != NULL || least < CLEAR;
+    s->ways[AS_THEY_ARE].is_open = has_copies;
+    s->ways[LESS_GREEN].is_open = has_copies;
     s->ways[INDEXED].is_open = s->colours != NULL;
     s->ways[PACKED].is_open = s->colours != NULL && s->colours->count <= TAB_PACKED_COLOURS;
     s->ways[GUESSED].eagerness = LEAST_EAGER;
     s->ways[GUESSED].is_open = !is_clear && least >= LEAST_GUESSED && least + apart < most;
     s->ways[GUESSED + 1].eagerness = MOST_EAGER;
-    s->ways[GUESSED + 1].is_open = most >= LEAST_GUESSED;
+    s->ways[GUESSED + 1].is_open = most >= LEAST_GUESSED && (most >= CLEAR || least > most / 3U || s->times == 1U);
+    uint32_t open = 0;
+    for (uint32_t k = 0; k < WAYS; ++k) {
+        open += s->ways[k].is_open;
+    }
+    s->has_choice = open > 1U;
     tab_pool_run(pool, WAYS, learn_task, s);
     return !s->has_failed;
 }
 
-static bool write_way(tab_pool *pool, tab_out *o, subject *s, const way *w) {
+/* Writes a picture in a way that it has learned by itself, or its sample has. */
+static bool write_way(tab_pool *pool, tab_out *o, subject *s, const way *w, bool is_own) {
     tab_view to = {0};
-    bool is_fine = change_picture(pool, o, s, w, &to) && tab_out_reserve(o, 8);
+    const bool is_made = is_own && w->made.pixels != NULL;
+    bool is_fine = true;
+    if (is_made) {
+        tab_out_append(o, w->head.start, bits_in(&w->head));
+    } else {
+        is_fine = change_picture(pool, o, s, w, &to);
+    }
+    is_fine = is_fine && tab_out_reserve(o, 8);
     if (is_fine) {
         tab_bits_put(&o->bits, 0, 1);
-        tab_search search = search_in((to.pixels != NULL) ? &to : s->v, s, w, &w->look.prices);
+        const tab_view *v = is_made ? &w->made : (to.pixels != NULL) ? &to : s->v;
+        tab_search search = search_in(v, s, w, &w->look.prices);
         search.cache_bits = w->look.cache_bits;
         is_fine = tab_write_picture(pool, o, &search);
     }
@@ -303,7 +346,7 @@ static bool write_best(tab_pool *pool, tab_out *o, subject *s, subject *sample) 
         !tab_guesses_choose(pool, v->pixels, v->width, v->height, v->marks, best->eagerness, &s->guesses)) {
         return false;
     }
-    return write_way(pool, o, s, best);
+    return write_way(pool, o, s, best, is_small);
 }
 
 bool tab_write_body(tab_pool *pool, tab_out *o, tab_view *v) {
@@ -320,8 +363,13 @@ bool tab_write_body(tab_pool *pool, tab_out *o, tab_view *v) {
         subjects[0].times = 1;
         subjects[1].times = (sample.size != 0U) ? v->size / sample.size : 0U;
         is_fine = write_best(pool, o, &subjects[0], &subjects[1]);
-        tab_guesses_close(&subjects[0].guesses);
-        tab_guesses_close(&subjects[1].guesses);
+        for (uint32_t k = 0; k < 2U; ++k) {
+            tab_guesses_close(&subjects[k].guesses);
+            for (uint32_t w = 0; w < WAYS; ++w) {
+                tab_view_close(&subjects[k].ways[w].made);
+                free(subjects[k].ways[w].head.start);
+            }
+        }
     }
     tab_view_close(&sample);
     free(subjects);

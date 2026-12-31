@@ -575,20 +575,17 @@ bool tab_write_picture(tab_pool *pool, tab_out *o, const tab_search *search) {
     return is_fine;
 }
 
-bool tab_learn(const tab_search *search, uint32_t times, tab_look *looks, uint32_t count) {
+tab_token *tab_search_all(const tab_search *search, uint32_t *count) {
     tab_memory memory = {0};
     tab_token *tokens = malloc(((size_t)search->size + 1U) * sizeof *tokens);
-    bool is_fine = tokens != NULL && tab_memory_open(&memory, search->size);
-    if (is_fine) {
-        const uint32_t found = tab_find(search, &memory, 0, search->size, tokens);
-        for (uint32_t k = 0; k < count; ++k) {
-            is_fine =
-                is_fine && tab_look_learn(&looks[k], search->pixels, search->size, search->marks, tokens, found, times);
-        }
+    if (tokens != NULL && tab_memory_open(&memory, search->size)) {
+        *count = tab_find(search, &memory, 0, search->size, tokens);
+    } else {
+        free(tokens);
+        tokens = NULL;
     }
     tab_memory_close(&memory);
-    free(tokens);
-    return is_fine;
+    return tokens;
 }
 
 bool tab_write_small(tab_out *o, const uint32_t *pixels, uint32_t width, uint32_t height) {
