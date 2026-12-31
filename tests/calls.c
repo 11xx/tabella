@@ -67,12 +67,56 @@ static void read_calls(void) {
     tabella_free(NULL);
 }
 
+static void animation_calls(void) {
+    const tabella_picture good = {
+        .pixels = pixels, .stride = (size_t)WIDTH * 4U, .width = WIDTH, .height = HEIGHT, .layout = TABELLA_RGBA};
+    tabella_animation a = {.width = WIDTH, .height = 0};
+    tabella_animation_writer *w = NULL;
+    CHECK(tabella_animation_writer_open(&a, NULL, &w) == TABELLA_BAD_ARGUMENT);
+    a.height = TABELLA_MOST_SIDE + 1;
+    CHECK(tabella_animation_writer_open(&a, NULL, &w) == TABELLA_TOO_LARGE);
+    a.height = HEIGHT;
+    a.loops = TABELLA_MOST_LOOPS + 1;
+    CHECK(tabella_animation_writer_open(&a, NULL, &w) == TABELLA_BAD_ARGUMENT && w == NULL);
+    a.loops = TABELLA_MOST_LOOPS;
+    CHECK(tabella_animation_writer_open(&a, NULL, &w) == TABELLA_OK);
+    uint8_t *file = NULL;
+    size_t size = 0;
+    CHECK(tabella_animation_writer_finish(w, &file, &size) == TABELLA_BAD_ARGUMENT); /* without any picture */
+    tabella_picture p = good;
+    p.width -= 1U;
+    CHECK(tabella_animation_writer_add(w, &p, 10) == TABELLA_BAD_ARGUMENT);
+    CHECK(tabella_animation_writer_add(w, NULL, 10) == TABELLA_BAD_ARGUMENT);
+    CHECK(tabella_animation_writer_add(w, &good, 10) == TABELLA_OK); /* wrong arguments do no harm */
+    CHECK(tabella_animation_writer_finish(w, &file, &size) == TABELLA_OK);
+    CHECK(tabella_animation_writer_add(w, &good, 10) == TABELLA_BAD_ARGUMENT);
+    tabella_animation_writer_close(w);
+    tabella_animation_writer_close(NULL);
+
+    static uint8_t back[sizeof pixels];
+    tabella_player *player = NULL;
+    tabella_shown shown;
+    CHECK(tabella_player_open(file, size, NULL, (tabella_layout)99, &player) == TABELLA_BAD_ARGUMENT);
+    CHECK(tabella_player_open(file, size, &(tabella_options){.memory = 1000}, TABELLA_RGBA, &player) ==
+          TABELLA_TOO_LARGE);
+    CHECK(tabella_player_open(file, size, NULL, TABELLA_RGBA, &player) == TABELLA_OK);
+    CHECK(tabella_player_next(player, back, good.stride - 1U, &shown) == TABELLA_BAD_ARGUMENT);
+    CHECK(tabella_player_next(player, back, good.stride, &shown) == TABELLA_OK && !shown.is_end);
+    CHECK(shown.milliseconds == 10U && memcmp(back, pixels, sizeof back) == 0);
+    CHECK(tabella_player_next(player, back, good.stride, &shown) == TABELLA_OK && shown.is_end && shown.start == 10U);
+    CHECK(tabella_player_next(player, back, good.stride, &shown) == TABELLA_OK && shown.is_end);
+    tabella_player_close(player);
+    tabella_player_close(NULL);
+    tabella_free(file);
+}
+
 int main(void) {
     for (size_t i = 0; i < sizeof pixels; ++i) {
         pixels[i] = (uint8_t)((i % 7U != 0U) ? i / 40U : i * i / 9U);
     }
     write_calls();
     read_calls();
+    animation_calls();
     puts("calls answer as they should");
     return 0;
 }

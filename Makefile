@@ -42,9 +42,10 @@ FIRST ?= 0
 RANDOM_COUNT ?= 600
 DAMAGE_COUNT ?= 300
 CONTAINER_COUNT ?= 20000
-test: $(OUT)/random.txt $(OUT)/damage.txt $(OUT)/container.txt $(OUT)/extras.txt $(OUT)/play.txt $(OUT)/no_memory.txt $(OUT)/calls.txt
+TESTS = random damage container extras play animate no_memory calls
+test: $(TESTS:%=$(OUT)/%.txt)
 $(OUT)/random.txt: RUN = $(FIRST) $(RANDOM_COUNT)
-$(OUT)/extras.txt $(OUT)/play.txt: RUN = $(FIRST) 1000
+$(OUT)/extras.txt $(OUT)/play.txt $(OUT)/animate.txt: RUN = $(FIRST) 1000
 $(OUT)/damage.txt: RUN = $(FIRST) $(DAMAGE_COUNT)
 $(OUT)/container.txt: RUN = $(FIRST) $(CONTAINER_COUNT)
 $(OUT)/%.txt: $(OUT)/tests/% always
@@ -56,6 +57,8 @@ $(OUT)/%.txt: $(OUT)/tests/% always
 check: check-strict check-sanitized check-plain check-threads check-header
 	cmp $(OUT)/strict/random.txt $(OUT)/sanitized/random.txt
 	cmp $(OUT)/strict/random.txt $(OUT)/plain/random.txt
+	cmp $(OUT)/strict/animate.txt $(OUT)/sanitized/animate.txt
+	cmp $(OUT)/strict/animate.txt $(OUT)/plain/animate.txt
 	@echo "all checks passed"
 check-strict:
 	$(MAKE) --no-print-directory OUT=$(OUT)/strict WERROR=-Werror test
@@ -65,7 +68,7 @@ check-plain:
 	$(MAKE) --no-print-directory OUT=$(OUT)/plain WERROR=-Werror CFLAGS='-O2 -DWT_PLAIN' test
 check-threads:
 	$(MAKE) --no-print-directory OUT=$(OUT)/thread WERROR=-Werror CFLAGS='-O1 -g -fsanitize=thread' \
-	    RANDOM_COUNT=60 $(OUT)/thread/random.txt
+	    RANDOM_COUNT=60 $(OUT)/thread/random.txt $(OUT)/thread/animate.txt
 check-header:
 	$(CXX) -std=c++20 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c++ include/tabella.h
 
@@ -80,7 +83,7 @@ fuzz:
 
 TITELLUS ?= ../titellus
 TITELLUS_LIB ?= $(TITELLUS)/build/libtitellus.a
-race: $(OUT)/tests/race
+race: $(OUT)/tests/race $(OUT)/tests/race_animations
 $(OUT)/tests/race: tests/race.c $(LIBRARY) Makefile
 	@mkdir -p $(@D)
 	$(CC) $(FLAGS) -I$(TITELLUS)/include $< $(LIBRARY) $(TITELLUS_LIB) -o $@ -lwebp -lm

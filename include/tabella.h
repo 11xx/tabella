@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 /*
- * Writes and reads lossless WebP pictures of 8 bits a channel.
+ * Writes and reads lossless WebP pictures and animations of 8 bits a channel.
  *
  * Unless a comment says otherwise, pointers are not null and are used only during the call that they are passed to. A
  * function that fails leaves its results as they were, all but the pixels of a picture that it was reading. There is no
@@ -77,7 +77,7 @@ typedef struct tabella_options {
 tabella_status tabella_write(const tabella_picture *picture, const tabella_options *options, uint8_t **file,
                              size_t *size);
 
-/* Looked up in the first part of an animation, only what is there counts. */
+/* In the first part of an animation, only the frames that are there count. */
 typedef struct tabella_info {
     uint32_t width;
     uint32_t height;
@@ -94,8 +94,8 @@ typedef struct tabella_info {
 tabella_status tabella_read_info(const uint8_t *file, size_t size, tabella_info *info);
 
 /*
- * Reads a picture, or the first of an animation, into the caller's memory with the size that tabella_read_info gives. Alpha is left out of layouts
- * without it. The pixels are exact, or undefined when reading fails.
+ * Reads a picture, or the first of an animation, into the caller's memory with the size that tabella_read_info gives.
+ * Alpha is left out of layouts without it. The pixels are exact, or undefined when reading fails.
  */
 tabella_status tabella_read(const uint8_t *file, size_t size, const tabella_options *options, tabella_layout layout,
                             uint8_t *pixels, size_t stride);
@@ -110,6 +110,41 @@ tabella_status tabella_read_new(const uint8_t *file, size_t size, const tabella_
  */
 tabella_status tabella_read_extras(const uint8_t *file, size_t size, const tabella_options *options,
                                    tabella_extras **extras);
+
+/* The most times that a file can ask to be shown. */
+#define TABELLA_MOST_LOOPS 65535
+
+typedef struct tabella_animation {
+    uint32_t width;
+    uint32_t height;
+    uint32_t loops; /* how often players should show it, or 0 for no end */
+    /*
+     * Once so many have passed, the next change is written as a full picture, which needs none before it. A player that
+     * has lost its place can go on from there. 0 stands for ten seconds.
+     */
+    uint32_t full_milliseconds;
+} tabella_animation;
+
+/* Writes one picture after another into a file. One thread at a time may use a writer. */
+typedef struct tabella_animation_writer tabella_animation_writer;
+
+/* The options say what they say for a still picture. The writer copies what stands beside the pixels. */
+tabella_status tabella_animation_writer_open(const tabella_animation *animation, const tabella_options *options,
+                                             tabella_animation_writer **writer);
+
+/*
+ * Adds a full picture of the size of the animation, in any layout, and how long to show it. The library finds out what
+ * has changed. One that is like the one before lets that one last longer. A time may be 0, but browsers take 100 in
+ * place of 10 and less. After any failure but a wrong argument, the writer can only be closed.
+ */
+tabella_status tabella_animation_writer_add(tabella_animation_writer *writer, const tabella_picture *picture,
+                                            uint32_t milliseconds);
+
+/* Gives the file, with at least one picture, in memory that tabella_free releases. Then the writer can be closed. */
+tabella_status tabella_animation_writer_finish(tabella_animation_writer *writer, uint8_t **file, size_t *size);
+
+/* Null is allowed. */
+void tabella_animation_writer_close(tabella_animation_writer *writer);
 
 typedef struct tabella_rectangle {
     uint32_t left;
@@ -138,7 +173,7 @@ tabella_status tabella_player_open(const uint8_t *file, size_t size, const tabel
 
 /*
  * Reads the next frame, as a full picture. Only pixels in the changed rectangle are written, which is all of the first
- * frame, so that the memory has to hold the frame before. After any failure but a bad argument there are no more frames.
+ * frame, so that the memory has to hold the frame before. After any failure but a bad argument no more frames come.
  */
 tabella_status tabella_player_next(tabella_player *player, uint8_t *pixels, size_t stride, tabella_shown *shown);
 

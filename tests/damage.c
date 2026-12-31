@@ -39,6 +39,23 @@ static void draw(uint8_t *p, uint32_t w, uint32_t h) {
     }
 }
 
+/* Plays as many frames as there are, into exactly as much memory as they need. */
+static void play_once(const uint8_t *file, size_t size, const tabella_info *info, tabella_layout layout,
+                      const tabella_options *options) {
+    const size_t stride = (size_t)info->width * ((layout == TABELLA_RGB || layout == TABELLA_BGR) ? 3U : 4U);
+    tabella_player *player = NULL;
+    if (tabella_player_open(file, size, options, layout, &player) != TABELLA_OK) {
+        return;
+    }
+    uint8_t *shown = malloc(stride * info->height);
+    CHECK(shown != NULL);
+    tabella_shown s;
+    while (tabella_player_next(player, shown, stride, &s) == TABELLA_OK && !s.is_end) {
+    }
+    free(shown);
+    tabella_player_close(player);
+}
+
 static void read_once(const uint8_t *file, size_t size, size_t memory) {
     uint8_t *exact = malloc(size != 0U ? size : 1U);
     CHECK(exact != NULL);
@@ -53,6 +70,7 @@ static void read_once(const uint8_t *file, size_t size, size_t memory) {
         CHECK((read == TABELLA_OK) == (pixels != NULL));
         CHECK(info.can_read || info.is_animation || read == TABELLA_UNSUPPORTED);
         tabella_free(pixels);
+        play_once(exact, size, &info, layout, &options);
     }
     free(exact);
 }
@@ -84,6 +102,31 @@ static void break_file(const uint8_t *file, size_t size) {
         read_once(broken, length, any(4) == 0U ? 1000U + any(200000) : 0U);
     }
     free(broken);
+}
+
+/* Breaks an animation that turns a picture around. */
+static void break_animation(const uint8_t *p, uint32_t w, uint32_t h) {
+    const tabella_animation animation = {.width = w, .height = h};
+    tabella_animation_writer *writer = NULL;
+    CHECK(tabella_animation_writer_open(&animation, NULL, &writer) == TABELLA_OK);
+    uint8_t *turned = malloc((size_t)w * h * 4U);
+    CHECK(turned != NULL);
+    memcpy(turned, p, (size_t)w * h * 4U);
+    for (uint32_t n = 1U + any(4); n > 0U; --n) {
+        const uint32_t from = any(w * h);
+        for (uint32_t i = from; i < w * h && i < from + 9U * w; ++i) {
+            memcpy(turned + (size_t)i * 4U, p + (size_t)(w * h - 1U - i) * 4U, 4);
+        }
+        const tabella_picture picture = {turned, (size_t)w * 4U, w, h, TABELLA_RGBA};
+        CHECK(tabella_animation_writer_add(writer, &picture, any(200)) == TABELLA_OK);
+    }
+    uint8_t *file = NULL;
+    size_t size = 0;
+    CHECK(tabella_animation_writer_finish(writer, &file, &size) == TABELLA_OK);
+    tabella_animation_writer_close(writer);
+    break_file(file, size);
+    tabella_free(file);
+    free(turned);
 }
 
 int main(int argc, char **argv) {
@@ -119,6 +162,7 @@ int main(int argc, char **argv) {
         break_file(to.mem, to.size);
         WebPPictureFree(&theirs);
         WebPMemoryWriterClear(&to);
+        break_animation(p, w, h);
         free(p);
     }
     printf("%u pictures from %u broken: nothing went outside\n", count, first);

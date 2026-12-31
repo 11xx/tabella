@@ -1,0 +1,174 @@
+/* animate first count: writes random animations, and plays them with libwebp's decoder and with this library's. */
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <webp/demux.h>
+
+#include "check.h"
+#include "tabella.h"
+
+enum {
+    SIDE = 60,
+    MOST_PICTURES = 12,
+};
+
+static uint64_t state;
+
+static uint32_t any(uint32_t below) {
+    state = state * UINT64_C(6364136223846793005) + 1442695040888963407U;
+    return (uint32_t)((state >> 33U) % below);
+}
+
+typedef struct film {
+    uint32_t width, height, count;
+    uint32_t kind;
+    uint32_t milliseconds[MOST_PICTURES];
+    uint8_t *pictures[MOST_PICTURES]; /* red, green, blue and alpha */
+} film;
+
+static uint32_t any_colour(const film *f) {
+    const uint32_t alpha = (f->kind == 0U) ? 255U : (f->kind == 1U) ? (any(2) != 0U ? 255U : 0U) : any(256);
+    return alpha << 24U | (any(5) * 60U) << 16U | (any(5) * 60U) << 8U | (alpha != 0U || any(4) == 0U ? any(256) : 0U);
+}
+
+/* Fills a random part with one colour, or with noise, or moves what is there. */
+static void change(const film *f, uint8_t *p) {
+    const uint32_t left = any(f->width);
+    const uint32_t top = any(f->height);
+    const uint32_t right = left + 1U + any(f->width - left);
+    const uint32_t bottom = top + 1U + any(f->height - top);
+    const uint32_t what = any(4);
+    uint32_t colour = any_colour(f);
+    for (uint32_t y = top; y < bottom; ++y) {
+        for (uint32_t x = left; x < right; ++x) {
+            uint8_t *to = p + ((size_t)y * f->width + x) * 4U;
+            if (what == 0U && any(3) == 0U) {
+                colour = any_colour(f);
+            }
+            if (what == 1U && y + 1U < f->height) {
+                memcpy(to, to + (size_t)f->width * 4U, 4);
+            } else if (what != 2U || any(6) == 0U) {
+                memcpy(to, &colour, 4);
+            }
+        }
+    }
+}
+
+static void draw(film *f) {
+    const uint32_t more = (any(100) == 0U) ? 500U : 0U; /* enough for several threads */
+    f->width = 1U + more + any(SIDE);
+    f->height = 1U + more + any(SIDE);
+    f->count = 1U + any(MOST_PICTURES);
+    f->kind = any(3);
+    const size_t size = (size_t)f->width * f->height * 4U;
+    for (uint32_t i = 0; i < f->count; ++i) {
+        f->pictures[i] = malloc(size);
+        CHECK(f->pictures[i] != NULL);
+        f->milliseconds[i] = (any(60) == 0U) ? 40000000U : any(20) * 10U;
+        if (i != 0U) {
+            memcpy(f->pictures[i], f->pictures[i - 1U], size);
+        } else {
+            const uint32_t colour = any_colour(f);
+            for (size_t k = 0; k < size; k += 4U) {
+                memcpy(f->pictures[0] + k, &colour, 4);
+            }
+        }
+        for (uint32_t n = any(4); n > 0U; --n) {
+            change(f, f->pictures[i]);
+        }
+    }
+}
+
+static uint8_t *write_film(const film *f, uint32_t threads, size_t *size) {
+    static const uint8_t note[5] = "note";
+    const tabella_extras extras = {.exif = note, .exif_size = f->count % 6U};
+    const tabella_options options = {.threads = threads, .extras = &extras};
+    const tabella_animation animation = {
+        .width = f->width, .height = f->height, .loops = f->count, .full_milliseconds = f->kind * 300U};
+    tabella_animation_writer *w = NULL;
+    CHECK(tabella_animation_writer_open(&animation, &options, &w) == TABELLA_OK);
+    for (uint32_t i = 0; i < f->count; ++i) {
+        const tabella_picture p = {
+            .pixels = f->pictures[i],
+            .stride = (size_t)f->width * 4U,
+            .width = f->width,
+            .height = f->height,
+            .layout = TABELLA_RGBA,
+        };
+        CHECK(tabella_animation_writer_add(w, &p, f->milliseconds[i]) == TABELLA_OK);
+    }
+    uint8_t *file = NULL;
+    CHECK(tabella_animation_writer_finish(w, &file, size) == TABELLA_OK);
+    tabella_animation_writer_close(w);
+    return file;
+}
+
+/* Compares what is shown with the pictures. Those that are alike may be one, or last for several frames. */
+static uint32_t compare(const film *f, const uint8_t *file, size_t size) {
+    WebPAnimDecoderOptions options;
+    CHECK(WebPAnimDecoderOptionsInit(&options));
+    options.color_mode = MODE_RGBA;
+    WebPAnimDecoder *d = WebPAnimDecoderNew(&(WebPData){.bytes = file, .size = size}, &options);
+    CHECK(d != NULL);
+    tabella_info info;
+    CHECK(tabella_read_info(file, size, &info) == TABELLA_OK && info.can_read && info.is_animation);
+    CHECK(info.loops == f->count);
+    tabella_player *player = NULL;
+    CHECK(tabella_player_open(file, size, NULL, TABELLA_RGBA, &player) == TABELLA_OK);
+    const size_t bytes = (size_t)f->width * f->height * 4U;
+    uint8_t *mine = malloc(bytes);
+    CHECK(mine != NULL);
+    uint32_t frames = 0;
+    for (uint32_t i = 0; i < f->count;) {
+        uint64_t left = f->milliseconds[i];
+        uint32_t next = i + 1U;
+        for (; next < f->count && memcmp(f->pictures[next], f->pictures[i], bytes) == 0; ++next) {
+            left += f->milliseconds[next];
+        }
+        do {
+            tabella_shown shown;
+            uint8_t *theirs = NULL;
+            int end = 0;
+            CHECK(tabella_player_next(player, mine, (size_t)f->width * 4U, &shown) == TABELLA_OK && !shown.is_end);
+            CHECK(WebPAnimDecoderGetNext(d, &theirs, &end) && shown.milliseconds <= left);
+            CHECK(memcmp(mine, f->pictures[i], bytes) == 0 && memcmp(theirs, f->pictures[i], bytes) == 0);
+            left -= shown.milliseconds;
+            frames += 1U;
+        } while (left != 0U);
+        i = next;
+    }
+    CHECK(frames == info.frames && !WebPAnimDecoderHasMoreFrames(d));
+    free(mine);
+    tabella_player_close(player);
+    WebPAnimDecoderDelete(d);
+    return frames;
+}
+
+int main(int argc, char **argv) {
+    const uint32_t first = argc > 1 ? (uint32_t)atoi(argv[1]) : 0;
+    const uint32_t count = argc > 2 ? (uint32_t)atoi(argv[2]) : 1000;
+    uint64_t sum = UINT64_C(0xCBF29CE484222325);
+    uint32_t frames = 0;
+    for (uint32_t n = first; n < first + count; ++n) {
+        state = n * UINT64_C(0x9E3779B97F4A7C15) + 11U;
+        film f = {0};
+        draw(&f);
+        size_t size = 0;
+        size_t other_size = 0;
+        uint8_t *file = write_film(&f, 1, &size);
+        uint8_t *other = write_film(&f, 4, &other_size);
+        CHECK(size == other_size && memcmp(file, other, size) == 0);
+        for (size_t i = 0; i < size; ++i) {
+            sum = (sum ^ file[i]) * UINT64_C(0x100000001B3);
+        }
+        frames += compare(&f, file, size);
+        tabella_free(file);
+        tabella_free(other);
+        for (uint32_t i = 0; i < f.count; ++i) {
+            free(f.pictures[i]);
+        }
+    }
+    printf("%u animations from %u with %u frames: all the same, sum %016" PRIx64 "\n", count, first, frames, sum);
+    return 0;
+}

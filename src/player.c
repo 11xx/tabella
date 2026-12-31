@@ -84,8 +84,8 @@ static void clear(tabella_player *p, tabella_rectangle r) {
 }
 
 /*
- * A pixel that is neither opaque nor fully transparent, laid over another. The format gives the formula, and libwebp the
- * way to round, which others follow.
+ * A pixel that is neither opaque nor fully transparent, laid over another. The format gives the formula, and libwebp
+ * the way to round, which others follow.
  */
 static uint32_t blend(uint32_t over, uint32_t under) {
     const uint32_t alpha = over >> 24U;

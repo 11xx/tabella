@@ -1,5 +1,5 @@
-/* extras first count: writes what stands beside the pixels, compares it with what libwebp finds, and reads what libwebp's
- * tools put into files. */
+/* extras first count: writes what stands beside the pixels, compares it with what libwebp finds, and reads what
+ * libwebp's tools put into files. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

@@ -63,8 +63,54 @@ static void check_extras(void) {
     }
 }
 
+/* Writes three pictures, of which the second has holes and the third fills them, and plays them. */
+static tabella_status animate(uint8_t *shown) {
+    static uint8_t pixels[3][90 * 70 * 4];
+    const tabella_animation animation = {.width = 90, .height = 70};
+    const tabella_extras extras = {.exif = pixels[0], .exif_size = 100};
+    tabella_animation_writer *w = NULL;
+    tabella_player *player = NULL;
+    uint8_t *file = NULL;
+    size_t size = 0;
+    tabella_status status = tabella_animation_writer_open(&animation, &(tabella_options){.extras = &extras}, &w);
+    for (uint32_t i = 0; i < 3U && status == TABELLA_OK; ++i) {
+        for (uint32_t k = 0; k < sizeof pixels[i]; k += 4U) {
+            const bool is_hole = i == 1U && k % 360U < 80U && k > 8000U;
+            const uint8_t pixel[4] = {(uint8_t)(k / 700U), 7, (uint8_t)(k % 9U), is_hole ? 0 : 255};
+            memcpy(pixels[i] + k, pixel, 4);
+        }
+        const tabella_picture p = {pixels[i], 360, 90, 70, TABELLA_RGBA};
+        status = tabella_animation_writer_add(w, &p, 50);
+    }
+    status = (status == TABELLA_OK) ? tabella_animation_writer_finish(w, &file, &size) : status;
+    tabella_animation_writer_close(w);
+    status = (status == TABELLA_OK) ? tabella_player_open(file, size, NULL, TABELLA_RGBA, &player) : status;
+    for (uint32_t i = 0; i < 3U && status == TABELLA_OK; ++i) {
+        tabella_shown s;
+        status = tabella_player_next(player, shown, 360, &s);
+        CHECK(status != TABELLA_OK || memcmp(shown, pixels[i], sizeof pixels[i]) == 0);
+    }
+    tabella_player_close(player);
+    tabella_free(file);
+    return status;
+}
+
+static void check_animation(void) {
+    static uint8_t shown[90 * 70 * 4];
+    int n = 0;
+    for (int is_over = 0; !is_over; ++n) {
+        atomic_store(&left, n);
+        const tabella_status status = animate(shown);
+        is_over = atomic_load(&left) >= 0;
+        atomic_store(&left, -1);
+        CHECK(status == TABELLA_OK || status == TABELLA_NO_MEMORY);
+    }
+    printf("animation: %d requests\n", n);
+}
+
 int main(void) {
     check_extras();
+    check_animation();
     uint8_t *p = __real_malloc(WIDTH * HEIGHT * 3);
     CHECK(p != NULL);
     for (int kind = 0; kind < 3; ++kind) {

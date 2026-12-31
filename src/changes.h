@@ -1,0 +1,28 @@
+#ifndef TAB_CHANGES_H
+#define TAB_CHANGES_H
+
+#include <stdbool.h>
+
+#include "pool.h"
+#include "tabella.h"
+
+/* What a frame of an animation has to bring, so that a canvas shows the next picture. */
+typedef struct tab_change_box {
+    tabella_rectangle box; /* begins at even places; without a width if nothing changes */
+    bool has_holes; /* some new pixels are not opaque, so that they cannot be laid over old ones */
+} tab_change_box;
+
+/* Compares two pictures of the same size. */
+tab_change_box tab_find_changes(tab_pool *pool, const uint32_t *now, const uint32_t *before, uint32_t width,
+                                uint32_t height);
+
+/*
+ * Copies what a box shows, but pixels that do not change may become transparent. That is done where it makes the frame
+ * smaller to write.
+ */
+void tab_cut_out(const uint32_t *now, const uint32_t *before, uint32_t width, tabella_rectangle box, uint32_t *part);
+
+/* How many pixels equal neither the one to the left nor the one above, which is about what a frame costs. */
+uint64_t tab_count_edges(const uint32_t *pixels, uint32_t stride, uint32_t width, uint32_t height);
+
+#endif
