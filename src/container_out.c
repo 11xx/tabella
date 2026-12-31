@@ -12,9 +12,23 @@ enum {
 
 #define MOST_FILE ((uint64_t)UINT32_MAX - 9U) /* bytes that the outermost chunk may hold */
 
-bool tab_extras_are_sound(const tabella_extras *e) {
-    return e == NULL || ((e->icc != NULL || e->icc_size == 0U) && (e->exif != NULL || e->exif_size == 0U) &&
-                         (e->xmp != NULL || e->xmp_size == 0U));
+tabella_status tab_extras_check(const tabella_extras *e) {
+    if (e == NULL) {
+        return TABELLA_OK;
+    }
+    if ((e->icc == NULL && e->icc_size != 0U) || (e->exif == NULL && e->exif_size != 0U) ||
+        (e->xmp == NULL && e->xmp_size != 0U)) {
+        return TABELLA_BAD_ARGUMENT;
+    }
+    uint64_t left = MOST_FILE;
+    const size_t sizes[] = {e->icc_size, e->exif_size, e->xmp_size};
+    for (uint32_t i = 0; i < sizeof sizes / sizeof *sizes; ++i) {
+        if (sizes[i] > left) {
+            return TABELLA_TOO_LARGE;
+        }
+        left -= sizes[i];
+    }
+    return TABELLA_OK;
 }
 
 bool tab_extras_are_empty(const tabella_extras *e) {

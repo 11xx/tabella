@@ -158,10 +158,12 @@ tabella_status tab_picture_check(const tabella_picture *p) {
 
 tabella_status tabella_write(const tabella_picture *picture, const tabella_options *options, uint8_t **file,
                              size_t *size) {
-    if (file == NULL || size == NULL || (options != NULL && !tab_extras_are_sound(options->extras))) {
+    if (file == NULL || size == NULL) {
         return TABELLA_BAD_ARGUMENT;
     }
-    const tabella_status status = tab_picture_check(picture);
+    const tabella_extras *extras = (options != NULL) ? options->extras : NULL;
+    tabella_status status = tab_picture_check(picture);
+    status = (status == TABELLA_OK) ? tab_extras_check(extras) : status;
     if (status != TABELLA_OK) {
         return status;
     }
@@ -169,7 +171,6 @@ tabella_status tabella_write(const tabella_picture *picture, const tabella_optio
     if (pool == NULL) {
         return TABELLA_NO_MEMORY;
     }
-    const tabella_extras *extras = (options != NULL) ? options->extras : NULL;
     const bool is_extended = !tab_extras_are_empty(extras);
     tab_out o = {0};
     if (is_extended) {

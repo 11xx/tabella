@@ -40,6 +40,14 @@ static void write_calls(void) {
     CHECK(tabella_write(&p, NULL, &file, &size) == TABELLA_TOO_LARGE);
     const tabella_extras bad = {.exif_size = 3};
     CHECK(tabella_write(&good, &(tabella_options){.extras = &bad}, &file, &size) == TABELLA_BAD_ARGUMENT);
+    /* More than a file can hold, which is refused before anybody looks at it. */
+    const size_t much = (size_t)UINT32_MAX / 2U + 1U;
+    const tabella_extras large = {.icc = pixels, .icc_size = much, .xmp = pixels, .xmp_size = much};
+    const tabella_animation animation = {.width = 1, .height = 1};
+    tabella_animation_writer *w = NULL;
+    CHECK(tabella_write(&good, &(tabella_options){.extras = &large}, &file, &size) == TABELLA_TOO_LARGE);
+    CHECK(tabella_animation_writer_open(&animation, &(tabella_options){.extras = &large}, &w) == TABELLA_TOO_LARGE);
+    CHECK(w == NULL);
     CHECK(file == before && size == 7U);
 }
 

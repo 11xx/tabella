@@ -62,8 +62,13 @@ static bool keep_notes(tabella_animation_writer *w, const tabella_extras *e) {
 tabella_status tabella_animation_writer_open(const tabella_animation *animation, const tabella_options *options,
                                              tabella_animation_writer **writer) {
     if (animation == NULL || writer == NULL || animation->width == 0U || animation->height == 0U ||
-        animation->loops > TABELLA_MOST_LOOPS || (options != NULL && !tab_extras_are_sound(options->extras))) {
+        animation->loops > TABELLA_MOST_LOOPS) {
         return TABELLA_BAD_ARGUMENT;
+    }
+    const tabella_extras *extras = (options != NULL) ? options->extras : NULL;
+    const tabella_status status = tab_extras_check(extras);
+    if (status != TABELLA_OK) {
+        return status;
     }
     if (animation->width > TABELLA_MOST_SIDE_WRITTEN || animation->height > TABELLA_MOST_SIDE_WRITTEN) {
         return TABELLA_TOO_LARGE;
@@ -73,7 +78,6 @@ tabella_status tabella_animation_writer_open(const tabella_animation *animation,
         return TABELLA_NO_MEMORY;
     }
     const uint32_t pixels = animation->width * animation->height;
-    const tabella_extras *extras = (options != NULL) ? options->extras : NULL;
     w->animation = *animation;
     if (w->animation.full_milliseconds == 0U) {
         w->animation.full_milliseconds = USUAL_FULL_MILLISECONDS;

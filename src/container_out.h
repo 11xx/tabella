@@ -15,8 +15,8 @@ enum {
     TAB_HAS_ALPHA = 0x10,
 };
 
-/* Whether each part has bytes if it has a size. Null is fine. */
-bool tab_extras_are_sound(const tabella_extras *extras);
+/* A part with a size needs bytes, and all have to fit into a file together. Null is fine. */
+tabella_status tab_extras_check(const tabella_extras *extras);
 
 /* Whether there is anything to write. */
 bool tab_extras_are_empty(const tabella_extras *extras);
