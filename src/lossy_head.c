@@ -125,6 +125,14 @@ static void read_chances(tab_lossy_head *h, tab_bools *b) {
     }
 }
 
+/*
+ * The number that a stream stands for is below the range at all times, which begins with 255. Section 7 of RFC 6386
+ * leaves open what a larger one means, and libraries read different things from it.
+ */
+static bool begins_well(const uint8_t *data, size_t size) {
+    return size == 0U || data[0] < 255U;
+}
+
 /* Where each stream of tokens is. All but the last have their size in front of them. */
 static bool find_tokens(tab_lossy_head *h, const uint8_t *data, size_t size) {
     const size_t sizes = (size_t)(h->parts - 1U) * 3U;
@@ -136,6 +144,9 @@ static bool find_tokens(tab_lossy_head *h, const uint8_t *data, size_t size) {
     for (uint32_t i = 0; i < h->parts; ++i) {
         const size_t said = (i + 1U < h->parts) ? number_at(data + (size_t)i * 3U) : size;
         const size_t length = (said < size) ? said : size;
+        if (i < h->down && !begins_well(at, length)) { /* no row uses the others */
+            return false;
+        }
         h->tokens[i] = tab_bools_open(at, length);
         at += length;
         size -= length;
@@ -154,7 +165,7 @@ bool tab_lossy_read_head(const uint8_t *data, size_t size, tab_lossy_head *h) {
     const size_t first = number_at(data) >> 5U;
     data += TAB_LOSSY_START;
     size -= TAB_LOSSY_START;
-    if (first > size) {
+    if (first > size || !begins_well(data, first)) {
         return false;
     }
     h->modes = tab_bools_open(data, first);

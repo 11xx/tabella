@@ -15,6 +15,9 @@ enum {
 
 static uint64_t state;
 
+/* Where the streams of the last file begin: that of the modes, and those of the tokens. */
+static size_t starts[9];
+
 static uint32_t any(uint32_t below) {
     state = state * UINT64_C(6364136223846793005) + 1442695040888963407U;
     return (uint32_t)((state >> 33U) % below);
@@ -268,22 +271,42 @@ static size_t join(uint8_t *file, uint32_t width, uint32_t height, const bools *
     p = add_little(p, 0x2A019DU, 3);
     p = add_little(p, width | any(4) << 14U, 2);
     p = add_little(p, height | any(4) << 14U, 2);
+    starts[0] = (size_t)(p - file);
     memcpy(p, modes->bytes, modes->size);
     p += modes->size;
     for (uint32_t i = 0; i + 1U < parts; ++i) {
         p = add_little(p, tokens[i].size, 3);
     }
     for (uint32_t i = 0; i < parts; ++i) {
+        starts[i + 1U] = (size_t)(p - file);
         memcpy(p, tokens[i].bytes, tokens[i].size);
         p += tokens[i].size;
     }
     const size_t size = (size_t)(p - file) - 20U;
     p = add_little(p, 0, size % 2U);
+    memset(starts + parts + 1U, 0, (8U - parts) * sizeof *starts);
     memcpy(file, "RIFF", 4);
     add_little(file + 4, (size_t)(p - file) - 8U, 4);
     memcpy(file + 8, "WEBPVP8 ", 8);
     add_little(file + 16, size, 4);
     return (size_t)(p - file);
+}
+
+/* No writer makes a stream that begins with 255. Such a file is damaged, unless no row uses that stream. */
+static void read_wrong_start(uint8_t *file, size_t size, const uint8_t *right, uint32_t width, uint32_t height) {
+    const uint32_t stream = any(3);
+    if (stream > 1U && starts[stream] == 0U) {
+        return;
+    }
+    file[starts[stream]] = 255;
+    uint8_t *mine = NULL;
+    const tabella_status status = tabella_read_new(file, size, NULL, TABELLA_RGBA, &mine, NULL);
+    if (stream <= (height + 15U) / 16U) {
+        CHECK(status == TABELLA_DAMAGED);
+    } else {
+        CHECK(status == TABELLA_OK && memcmp(right, mine, (size_t)width * height * 4U) == 0);
+    }
+    tabella_free(mine);
 }
 
 static size_t make_file(uint8_t *file, uint32_t width, uint32_t height) {
@@ -347,7 +370,6 @@ int main(int argc, char **argv) {
             printf("stream %u, %u by %u: not what libwebp reads\n", n, width, height);
             wrong += 1U;
         }
-        WebPFree(theirs);
         tabella_free(mine);
         if (argc > 3) {
             char path[4096];
@@ -355,6 +377,8 @@ int main(int argc, char **argv) {
             FILE *f = fopen(path, "wb");
             CHECK(f != NULL && fwrite(file, 1, size, f) == size && fclose(f) == 0);
         }
+        read_wrong_start(file, size, theirs, width, height);
+        WebPFree(theirs);
     }
     free(file);
     CHECK(wrong == 0U);
