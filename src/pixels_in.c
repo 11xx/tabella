@@ -17,11 +17,6 @@ static TAB_INLINE uint32_t distance_of(uint32_t code, uint32_t width) {
     return (distance < 1) ? 1U : (uint32_t)distance;
 }
 
-static inline uint32_t take_green(tab_in *in, const uint32_t *parts, const tab_group *g) {
-    return tab_take_symbol(in, parts, g, TAB_GREEN_CODE, TAB_GREEN_BITS,
-                           g->green[in->held & ((1U << TAB_GREEN_BITS) - 1U)]);
-}
-
 /* Takes a red, a blue or an alpha. */
 static TAB_INLINE uint32_t take_byte(tab_in *in, const uint32_t *parts, const tab_group *g, tab_code code,
                                      const uint16_t *entries) {
