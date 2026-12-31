@@ -52,8 +52,8 @@ void tab_out_append(tab_out *o, const uint8_t *from, uint64_t count) {
     uint64_t word;
     for (; count >= 56U; count -= 56U, from += 7) {
         memcpy(&word, from, 8);
-        tab_bits_put(&o->bits, word & ((UINT64_C(1) << 56U) - 1U), 56);
+        tab_bits_put(&o->bits, tab_little64(word) & ((UINT64_C(1) << 56U) - 1U), 56);
     }
     memcpy(&word, from, 8);
-    tab_bits_put(&o->bits, word & ((UINT64_C(1) << count) - 1U), (uint32_t)count);
+    tab_bits_put(&o->bits, tab_little64(word) & ((UINT64_C(1) << count) - 1U), (uint32_t)count);
 }

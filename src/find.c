@@ -67,12 +67,8 @@ typedef struct found {
 } found;
 
 static inline uint32_t slot_of(const uint32_t *p, uint32_t pixels) {
-    uint64_t a;
-    uint64_t b = 0;
-    memcpy(&a, p, 8);
-    if (pixels == 4U) {
-        memcpy(&b, p + 2, 8);
-    }
+    const uint64_t a = p[0] | (uint64_t)p[1] << 32U;
+    const uint64_t b = (pixels == 4U) ? p[2] | (uint64_t)p[3] << 32U : 0U;
     uint64_t h = (a * UINT64_C(0x9E3779B97F4A7C15)) ^ ((b + 0x7F4A7C15U) * UINT64_C(0xC2B2AE3D27D4EB4F));
     h ^= h >> 29U;
     return (uint32_t)((h * UINT64_C(0x9E3779B97F4A7C15)) >> 50U);

@@ -253,10 +253,8 @@ static uint32_t steps_of(uint32_t mode, const uint32_t *p, uint32_t width, uint3
 }
 
 static inline uint32_t key_of(const uint32_t *p) {
-    uint64_t a;
-    uint64_t b;
-    memcpy(&a, p, 8);
-    memcpy(&b, p + 2, 8);
+    const uint64_t a = p[0] | (uint64_t)p[1] << 32U;
+    const uint64_t b = p[2] | (uint64_t)p[3] << 32U;
     const uint64_t h = (a * UINT64_C(0x9E3779B97F4A7C15)) ^ (b * UINT64_C(0xC2B2AE3D27D4EB4F) >> 7U);
     return (uint32_t)((h ^ h >> 31U) * UINT64_C(0x9E3779B97F4A7C15) >> 32U);
 }

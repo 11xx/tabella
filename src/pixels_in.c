@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "cpu.h"
+#include "little.h"
 #include "near.h"
 
 #if TAB_X86
@@ -174,9 +175,10 @@ static inline void remember_stored(uint32_t *cache, uint32_t shift, const tab_pa
     uint32_t stored;
     if (bytes == 4U) {
         memcpy(&stored, p, 4);
+        stored = paint->is_coded ? stored : tab_little32(stored);
     } else { /* the byte before is there for sure, the one behind is not */
         memcpy(&stored, p - 1, 4);
-        stored = stored >> 8U | paint->always;
+        stored = tab_little32(stored) >> 8U | paint->always;
     }
     cache[slot_of(tab_paint_undo(paint, stored), shift)] = stored;
 }
@@ -344,6 +346,7 @@ static TAB_INLINE tab_result read_pixels(tab_in *stream, const tab_stream *s, co
                     }
                     cache[(stored != 0U) ? at : 0U] = stored; /* that black belongs into the first place */
                 }
+                stored = is.is_coded ? stored : tab_little32(stored); /* coded ones are read back as numbers */
                 memcpy(to, &stored, (is.bytes == 4U || end - to >= 4) ? 4 : 3);
                 to += is.bytes;
                 i += 1U;
