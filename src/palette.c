@@ -16,16 +16,33 @@ static uint32_t palette_find(const tab_palette *l, uint32_t pixel) {
     return h;
 }
 
-static int by_value(const void *a, const void *b) {
-    const uint32_t x = *(const uint32_t *)a;
-    const uint32_t y = *(const uint32_t *)b;
-    return (x > y) - (x < y);
+static uint32_t apart(uint32_t a, uint32_t b) {
+    uint32_t sum = 0;
+    for (uint32_t c = 0; c < 32U; c += 8U) {
+        const int32_t d = (int8_t)(((a >> c) - (b >> c)) & 255U);
+        sum += (uint32_t)(d * d);
+    }
+    return sum;
 }
 
+/*
+ * Goes from no colour to the nearest one, and from each to the nearest of those that are left. So the steps between
+ * them take few bits, and so do the lengths of codes, as colours that are alike are often about as common.
+ */
 static void sort_palette(tab_palette *l) {
-    qsort(l->colours, l->count, sizeof *l->colours, by_value);
+    uint32_t before = 0;
     for (uint32_t i = 0; i < l->count; ++i) {
-        l->place[palette_find(l, l->colours[i])] = i + 1U;
+        uint32_t best = i;
+        uint32_t least = UINT32_MAX;
+        for (uint32_t k = i; k < l->count; ++k) {
+            const uint32_t far = apart(l->colours[k], before);
+            best = (far < least) ? k : best;
+            least = (far < least) ? far : least;
+        }
+        before = l->colours[best];
+        l->colours[best] = l->colours[i];
+        l->colours[i] = before;
+        l->place[palette_find(l, before)] = i + 1U;
     }
 }
 
