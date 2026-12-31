@@ -99,6 +99,41 @@ static int reads_same(const uint8_t *file, size_t size) {
     return same;
 }
 
+/*
+ * Writes the same pixels from another layout, in rows with something else between them. Nothing behind the last pixel
+ * may be touched, and a byte that is no alpha says nothing.
+ */
+static int writes_same(const uint8_t *p, uint32_t w, uint32_t h, uint32_t n, const uint8_t *file, size_t size) {
+    static const tabella_layout with_alpha[] = {TABELLA_RGBA, TABELLA_BGRA};
+    static const tabella_layout without[] = {TABELLA_RGB, TABELLA_RGBX, TABELLA_BGRX, TABELLA_BGR};
+    const tabella_layout layout = (n == 4U) ? with_alpha[any(2)] : without[any(4)];
+    const uint32_t bytes = (layout == TABELLA_RGB || layout == TABELLA_BGR) ? 3U : 4U;
+    const uint32_t red_at = (layout >= TABELLA_BGRA) ? 2U : 0U;
+    const size_t row = (size_t)w * bytes;
+    const size_t stride = row + any(40);
+    uint8_t *turned = malloc(stride * (h - 1U) + row);
+    for (size_t i = 0; i < stride * (h - 1U) + row; ++i) {
+        turned[i] = (uint8_t)(i * 7U);
+    }
+    for (size_t i = 0; i < (size_t)w * h; ++i) {
+        uint8_t *to = turned + i / w * stride + i % w * bytes;
+        to[red_at] = p[i * n];
+        to[1] = p[i * n + 1U];
+        to[2U - red_at] = p[i * n + 2U];
+        if (n == 4U) {
+            to[3] = p[i * n + 3U];
+        }
+    }
+    const tabella_picture picture = {.pixels = turned, .stride = stride, .width = w, .height = h, .layout = layout};
+    uint8_t *other = NULL;
+    size_t other_size = 0;
+    const int same = tabella_write(&picture, NULL, &other, &other_size) == TABELLA_OK && other_size == size &&
+                     memcmp(other, file, size) == 0;
+    tabella_free(other);
+    free(turned);
+    return same;
+}
+
 static uint8_t *write_theirs(const uint8_t *p, uint32_t w, uint32_t h, uint32_t n, size_t *size) {
     WebPConfig c;
     WebPPicture a;
@@ -168,6 +203,10 @@ int main(int argc, char **argv) {
         uint8_t *back = n == 4U ? WebPDecodeRGBA(file, size, &rw, &rh) : WebPDecodeRGB(file, size, &rw, &rh);
         if (back == NULL || (uint32_t)rw != w || (uint32_t)rh != h || memcmp(back, p, bytes) != 0) {
             printf("picture %u: %ux%ux%u %s\n", s, w, h, n, back == NULL ? "unreadable" : "wrong");
+            return 1;
+        }
+        if (!writes_same(p, w, h, n, file, size)) {
+            printf("picture %u: %ux%ux%u: depends on the layout\n", s, w, h, n);
             return 1;
         }
         size_t their_size = 0;
