@@ -261,53 +261,62 @@ static void undo_guesses(const tab_change *c, uint32_t *above, uint32_t y, uint3
 }
 
 #if TAB_X86
-/* The factors of a tile for red and blue by green, and for blue by red, each 8 times as large. */
-static inline void set_factors(uint32_t tile, __m128i *by_green, __m128i *by_red) {
-    const uint32_t red = (uint32_t)((int32_t)(int8_t)(tile & 255U) * 8) & 0xFFFFU;
-    const uint32_t blue = (uint32_t)((int32_t)(int8_t)(tile >> 8U & 255U) * 8) & 0xFFFFU;
-    *by_green = _mm_set1_epi32((int)(red << 16U | blue));
-    *by_red = _mm_set1_epi32((int)((uint32_t)((int32_t)(int8_t)(tile >> 16U & 255U) * 8) & 0xFFFFU));
+static TAB_AVX2 inline __m256i eight(const uint32_t *p) {
+    return _mm256_loadu_si256((const __m256i *)(const void *)p);
 }
 
-/* A colour times 256 and a factor times 8 leave the product without its last 5 bits in the upper half. */
-static inline __m128i undo_cross_four(__m128i p, __m128i by_green, __m128i by_red) {
-    const __m128i colour = _mm_set1_epi32(0xFF00);
-    const __m128i green = _mm_and_si128(p, colour);
-    const __m128i both = _mm_mulhi_epi16(_mm_or_si128(green, _mm_slli_epi32(green, 16)), by_green);
-    p = _mm_add_epi8(p, _mm_and_si128(both, _mm_set1_epi32(0x00FF00FF)));
-    const __m128i red = _mm_and_si128(_mm_srli_epi32(p, 8), colour);
-    return _mm_add_epi8(p, _mm_and_si128(_mm_mulhi_epi16(red, by_red), _mm_set1_epi32(255)));
+/* A factor of a tile, 8 times as large. */
+static inline uint32_t factor_of(uint32_t tile, uint32_t shift) {
+    return (uint32_t)((int32_t)(int8_t)(tile >> shift & 255U) * 8) & 0xFFFFU;
 }
 
-/* Tiles are whole fours of pixels, and there is room behind the last one. */
-static void undo_cross(const tab_change *c, uint32_t y, uint32_t *p) {
-    const uint32_t *tiles = c->data + (size_t)(y >> c->bits) * tiles_across(c);
+/*
+ * A colour times 256 and a factor times 8 leave the product without its last 5 bits in the upper half. Tiles are whole
+ * eights of pixels here, and there is room behind the last one.
+ */
+static TAB_AVX2 void undo_cross_quickly(const tab_change *c, const uint32_t *tiles, uint32_t *p) {
+    const __m256i colour = _mm256_set1_epi32(0xFF00);
+    const __m256i both = _mm256_set1_epi32(0x00FF00FF);
+    const __m256i blue = _mm256_set1_epi32(255);
     for (uint32_t x = 0; x < c->width;) {
-        __m128i by_green;
-        __m128i by_red;
-        set_factors(tiles[x >> c->bits], &by_green, &by_red);
+        const uint32_t tile = tiles[x >> c->bits];
+        const __m256i by_green = _mm256_set1_epi32((int)(factor_of(tile, 0) << 16U | factor_of(tile, 8)));
+        const __m256i by_red = _mm256_set1_epi32((int)factor_of(tile, 16));
         const uint32_t next = x + (1U << c->bits);
-        for (const uint32_t end = (next < c->width) ? next : c->width; x < end; x += 4U) {
-            _mm_storeu_si128((__m128i *)(void *)(p + x), undo_cross_four(four(p + x), by_green, by_red));
+        for (const uint32_t end = (next < c->width) ? next : c->width; x < end; x += 8U) {
+            __m256i v = eight(p + x);
+            const __m256i green = _mm256_and_si256(v, colour);
+            const __m256i greens = _mm256_or_si256(green, _mm256_slli_epi32(green, 16));
+            v = _mm256_add_epi8(v, _mm256_and_si256(_mm256_mulhi_epi16(greens, by_green), both));
+            const __m256i red = _mm256_and_si256(_mm256_srli_epi32(v, 8), colour);
+            v = _mm256_add_epi8(v, _mm256_and_si256(_mm256_mulhi_epi16(red, by_red), blue));
+            _mm256_storeu_si256((__m256i *)(void *)(p + x), v);
         }
     }
 }
 
-static void undo_green(uint32_t *p, uint32_t width) {
-    for (uint32_t x = 0; x < width; x += 4U) {
-        const __m128i v = four(p + x);
-        const __m128i green = _mm_srli_epi16(v, 8);
-        const __m128i both = _mm_shufflehi_epi16(_mm_shufflelo_epi16(green, 0xA0), 0xA0);
-        _mm_storeu_si128((__m128i *)(void *)(p + x), _mm_add_epi8(v, both));
+static TAB_AVX2 void undo_green_quickly(uint32_t *p, uint32_t width) {
+    const __m256i greens =
+        _mm256_broadcastsi128_si256(_mm_setr_epi8(1, -1, 1, -1, 5, -1, 5, -1, 9, -1, 9, -1, 13, -1, 13, -1));
+    for (uint32_t x = 0; x < width; x += 8U) {
+        const __m256i v = eight(p + x);
+        _mm256_storeu_si256((__m256i *)(void *)(p + x), _mm256_add_epi8(v, _mm256_shuffle_epi8(v, greens)));
     }
 }
-#else
+#endif
+
 static inline uint32_t part_of(int32_t factor, uint32_t colour) {
     return (uint32_t)((int32_t)(int8_t)factor * (int8_t)colour >> 5);
 }
 
 static void undo_cross(const tab_change *c, uint32_t y, uint32_t *p) {
     const uint32_t *tiles = c->data + (size_t)(y >> c->bits) * tiles_across(c);
+#if TAB_X86
+    if (c->bits > 2U && tab_cpu_has_avx2()) {
+        undo_cross_quickly(c, tiles, p);
+        return;
+    }
+#endif
     for (uint32_t x = 0; x < c->width;) {
         const uint32_t t = tiles[x >> c->bits];
         const uint32_t next = (x | ((1U << c->bits) - 1U)) + 1U;
@@ -322,20 +331,58 @@ static void undo_cross(const tab_change *c, uint32_t y, uint32_t *p) {
 }
 
 static void undo_green(uint32_t *p, uint32_t width) {
+#if TAB_X86
+    if (tab_cpu_has_avx2()) {
+        undo_green_quickly(p, width);
+        return;
+    }
+#endif
     for (uint32_t x = 0; x < width; ++x) {
         const uint32_t green = p[x] >> 8U & 255U;
         p[x] = (p[x] & 0xFF00FF00U) | (((p[x] & 0x00FF00FFU) + (green << 16U | green)) & 0x00FF00FFU);
     }
 }
+
+#if TAB_X86
+/* For up to 16 colours: eight pixels at a time, whose indices stand in up to four coded ones. */
+static TAB_AVX2 void undo_few_colours(const tab_change *c, uint32_t *p) {
+    const uint32_t each = 8U >> c->bits;
+    const __m128i greens = _mm_setr_epi8(1, 5, 9, 13, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1);
+    const __m256i shifts = _mm256_mullo_epi32(_mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), _mm256_set1_epi32((int)each));
+    const __m256i mask = _mm256_set1_epi32((1 << each) - 1);
+    const __m256i low = _mm256_loadu_si256((const __m256i *)(const void *)c->data);
+    const __m256i high = _mm256_loadu_si256((const __m256i *)(const void *)(c->data + 8));
+    for (uint32_t x = (c->width + 7U) & ~7U; x > 0U;) {
+        x -= 8U;
+        const __m256i held = _mm256_broadcastd_epi32(_mm_shuffle_epi8(four(p + (x >> c->bits)), greens));
+        const __m256i index = _mm256_and_si256(_mm256_srlv_epi32(held, shifts), mask);
+        const __m256 a = _mm256_castsi256_ps(_mm256_permutevar8x32_epi32(low, index));
+        const __m256 b = _mm256_castsi256_ps(_mm256_permutevar8x32_epi32(high, index));
+        const __m256 is_high = _mm256_castsi256_ps(_mm256_slli_epi32(index, 28));
+        _mm256_storeu_si256((__m256i *)(void *)(p + x), _mm256_castps_si256(_mm256_blendv_ps(a, b, is_high)));
+    }
+}
 #endif
 
+/* Goes backwards, as there may be more pixels than before. */
 static void undo_colours(const tab_change *c, uint32_t *p) {
+    if (c->bits == 0U) {
+        for (uint32_t x = 0; x < c->width; ++x) {
+            p[x] = c->data[p[x] >> 8U & 255U];
+        }
+        return;
+    }
+#if TAB_X86
+    if (tab_cpu_has_avx2()) {
+        undo_few_colours(c, p);
+        return;
+    }
+#endif
     const uint32_t each = 8U >> c->bits;
     const uint32_t mask = (1U << each) - 1U;
-    for (uint32_t x = c->width; x-- > 0U;) { /* backwards, as there are more pixels than before */
+    for (uint32_t x = c->width; x-- > 0U;) {
         const uint32_t held = p[x >> c->bits] >> 8U & 255U;
-        const uint32_t index = held >> ((x & ((1U << c->bits) - 1U)) * each) & mask;
-        p[x] = c->data[index];
+        p[x] = c->data[held >> ((x & ((1U << c->bits) - 1U)) * each) & mask];
     }
 }
 
