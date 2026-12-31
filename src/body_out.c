@@ -14,6 +14,7 @@ enum {
     /* Two degrees of eagerness to guess; what guesses may cost is weighed by them, and 8 means as much as without. */
     LEAST_EAGER = 8,
     MOST_EAGER = 32,
+    PHOTO = 75, /* percent of tiles that are guessed, from which on copies are very rare */
     CLEAR = 90, /* percent of tiles that are best guessed, from which on nothing else is tried */
     CLOSE = 5, /* percent of tiles by which the degrees of eagerness have to differ in a small picture */
 };
@@ -164,15 +165,16 @@ static bool change_picture(tab_pool *pool, tab_out *o, subject *s, const way *w,
 
 /* How copies are looked for in a picture that has been changed. */
 static tab_search search_in(const tab_view *v, const subject *s, const way *w, const tab_prices *prices) {
-    const bool is_noisy = w->change == GUESSED && tab_guesses_share(&s->guesses, w->eagerness) >= NOISY;
+    const uint32_t share = (w->change == GUESSED) ? tab_guesses_share(&s->guesses, w->eagerness) : 0U;
     const bool has_palette = w->change == INDEXED || w->change == PACKED;
     return (tab_search){
         .pixels = v->pixels,
         .size = v->size,
         .width = v->width,
         .marks = v->marks,
-        .key_pixels = (is_noisy || has_palette) ? 4 : 2,
-        .is_noisy = is_noisy,
+        .key_pixels = (w->change == GUESSED || has_palette) ? 4 : 2,
+        .is_noisy = share >= NOISY,
+        .is_photo = share >= PHOTO,
         .is_guessed = w->change == GUESSED,
         .prices = prices,
     };

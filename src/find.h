@@ -15,6 +15,7 @@ typedef struct tab_search {
     uint32_t key_pixels; /* 2 or 4: how many have to be the same */
     bool is_guessed; /* pixels are what guesses left, so that most are near 0 */
     bool is_noisy; /* few copies can be found, so that it gives up sooner */
+    bool is_photo; /* and nearly none */
     bool has_runs_only; /* copies come from the left and from above alone */
     const tab_prices *prices;
 } tab_search;

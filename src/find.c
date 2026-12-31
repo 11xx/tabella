@@ -10,6 +10,9 @@
 #include <immintrin.h>
 #endif
 
+/* A finder stays in registers when nothing gets its address. */
+#define ALWAYS inline __attribute__((always_inline))
+
 enum {
     WAYS = 4,
     MOST_SLOT_BITS = 14,
@@ -18,7 +21,9 @@ enum {
     MOST_DISTANCE = (1 << 20) - TAB_NEAR_CODES,
     PLACE_BITS = 28, /* enough for every pixel of the largest picture */
     DENSE = 48, /* edges in a word of marks, from which on few keys count in a noisy picture */
-    FEW = 3, /* bits of a key that are 0 where it counts even so */
+    /* One of so many keys counts even so, as a power of two, and in a photograph. */
+    FEW = 3,
+    FEWER = 7,
     KEYED = 4, /* pixels that a key may look at */
     /* Misses in a row, as a power of two, that make each step longer by a pixel, and the most that it is longer. */
     PATIENCE = 5,
@@ -27,10 +32,12 @@ enum {
     NOISY_STRIDE = 30,
     NODES = 1 << 14,
     ENOUGH_NODES = 1 << 12, /* so many are written as soon as nothing can change them */
-    OPEN = 32, /* room for copies that may still go on */
+    OPEN = 16, /* room for copies that may still go on */
     SURE = 256, /* pixels that a copy still has to go for other ones not to be looked for */
     BEFORE_END = 96, /* pixels before its end from where on they are again */
     ENOUGH = 10, /* pixels that a copy which costs no more has to go for others not to be looked for here */
+    COVERED = 4, /* pixels that a copy from above has to go for others not to be looked for here */
+    HELD = 8, /* pixels that any copy still has to go for nearly nothing else to be looked for */
     LONG = 8, /* pixels of a long key */
     SOME = 3, /* bits of a key that are 0 where the long one counts too */
 };
@@ -185,44 +192,46 @@ static inline uint32_t same_before_plainly(const uint32_t *a, const uint32_t *b,
 }
 
 /* Where pixels with this key were seen. */
-static inline uint32_t *recent_of(const finder *f, uint32_t key) {
+static ALWAYS uint32_t *recent_of(const finder *f, uint32_t key) {
     return f->recent[key >> f->slot_shift];
 }
 
 /* Whether the long key counts too: at some edges, which content chooses so that copies have it in the same places. */
-static inline bool is_long(const finder *f, uint32_t key) {
+static ALWAYS bool is_long(const finder *f, uint32_t key) {
     return !f->s->is_noisy && (key & SOME) == 0U;
 }
 
 /* Where long keys were seen, behind the slots for short ones. */
-static inline uint32_t *recent_long(const finder *f, uint32_t key) {
+static ALWAYS uint32_t *recent_long(const finder *f, uint32_t key) {
     return f->recent[(UINT32_C(1) << (32U - f->slot_shift)) + (key >> f->slot_shift)];
 }
 
-static inline bool is_edge(const finder *f, uint32_t i) {
+static ALWAYS bool is_edge(const finder *f, uint32_t i) {
     return (f->left[i / 64U] >> (i & 63U) & 1U) == 0U;
 }
 
-/*
- * The bits of a key that have to be 0 for it to count. Where few pixels equal the one before, copies are rare, and long
- * ones are found by few keys as well. Content chooses them, so that a copy has them at the same places.
- */
-static inline uint32_t needed_at(const finder *f, uint32_t i) {
-    return (f->s->is_noisy && (uint32_t)__builtin_popcountll(~f->left[i / 64U]) >= DENSE) ? FEW : 0U;
+/* Whether few pixels equal the one before in a noisy picture. Then copies are rare. */
+static ALWAYS bool is_dense(const finder *f, uint32_t i) {
+    return f->s->is_noisy && (uint32_t)__builtin_popcountll(~f->left[i / 64U]) >= DENSE;
 }
 
-static inline uint32_t next_edge(const finder *f, uint32_t i) {
+/* Whether pixels count in such a place. Content chooses a few, which find long copies as well as all would. */
+static inline bool is_chosen(const tab_search *s, const uint32_t *p) {
+    return (p[0] * 0x9E3779B1U + p[1] * 0x85EBCA77U) >> (32 - (s->is_photo ? FEWER : FEW)) == 0U;
+}
+
+static ALWAYS uint32_t next_edge(const finder *f, uint32_t i) {
     return i + tab_run_from(f->left, i);
 }
 
-static inline uint32_t distance_price(const finder *f, uint32_t distance, uint32_t *code) {
+static ALWAYS uint32_t distance_price(const finder *f, uint32_t distance, uint32_t *code) {
     const uint32_t row = (distance < 8U * f->s->width) ? (uint32_t)((float)(distance + 7U) * f->rows) : 8U;
     *code = code_in_row(distance, f->s->width, row);
     return f->s->prices->distance[tab_prefix_of(*code).symbol];
 }
 
 /* Adds a copy unless another one is as cheap and goes as far, and drops those that are not needed with it. */
-static inline void open_one(finder *f, open_copy c) {
+static ALWAYS void open_one(finder *f, open_copy c) {
     uint32_t k = f->open_end; /* the first one that goes as far */
     while (k > f->open_first && f->open[k - 1U].end >= c.end) {
         k -= 1U;
@@ -263,7 +272,7 @@ static inline void open_one(finder *f, open_copy c) {
 }
 
 /* Whether a copy goes on from this far away, so that it need not be measured again. */
-static inline bool is_open(const finder *f, uint32_t distance) {
+static ALWAYS bool is_open(const finder *f, uint32_t distance) {
     for (uint32_t k = f->open_first; k < f->open_end; ++k) {
         if (f->open[k].distance == distance) {
             return true;
@@ -273,7 +282,7 @@ static inline bool is_open(const finder *f, uint32_t distance) {
 }
 
 /* Lets a copy begin at a node. price is that of its distance. */
-static inline void open_at(finder *f, uint32_t node, uint32_t end, uint32_t distance, uint32_t price) {
+static ALWAYS void open_at(finder *f, uint32_t node, uint32_t end, uint32_t distance, uint32_t price) {
     const uint32_t start = f->nodes[node].at;
     end = (end > f->to) ? f->to : end;
     end = (end > start + MOST_LENGTH) ? start + MOST_LENGTH : end;
@@ -287,61 +296,93 @@ static inline void open_at(finder *f, uint32_t node, uint32_t end, uint32_t dist
 }
 
 /* The first node that is at most back pixels before the given one. */
-static inline uint32_t node_before(const finder *f, uint32_t node, uint32_t back) {
-    const uint32_t from = f->nodes[node].at - back;
-    if (node == 0U || f->nodes[node - 1U].at < from) {
-        return node;
-    }
-    uint32_t low = 0;
-    while (low < node) {
-        const uint32_t middle = (low + node) / 2U;
-        if (f->nodes[middle].at < from) {
-            low = middle + 1U;
-        } else {
-            node = middle;
-        }
+static ALWAYS uint32_t node_before(const finder *f, uint32_t node, uint32_t back) {
+    const tab_node *nodes = f->nodes;
+    const uint32_t from = nodes[node].at - back;
+    uint32_t count = (back < node) ? back : node; /* as many nodes may be behind the first one */
+    node -= count;
+    while (count != 0U) {
+        const uint32_t half = (count + 1U) / 2U;
+        node += (nodes[node + half - 1U].at < from) ? half : 0U; /* no branch, which nobody could foretell */
+        count -= half;
     }
     return node;
 }
 
-/* Which of the ways of a slot have a tag, as bits. */
-static inline uint32_t ways_with(const uint32_t *recent, uint32_t tag) {
+/* Whether any way of a slot has a tag, which most have not. */
+static inline bool has_tag(const uint32_t *recent, uint32_t tag) {
 #if TAB_X86
     const __m128i all = _mm_loadu_si128((const __m128i *)(const void *)recent);
     const __m128i apart = _mm_srli_epi32(_mm_xor_si128(all, _mm_set1_epi32((int)tag)), PLACE_BITS);
-    return (uint32_t)_mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(apart, _mm_setzero_si128())));
+    return _mm_movemask_epi8(_mm_cmpeq_epi32(apart, _mm_setzero_si128())) != 0;
 #else
-    uint32_t ways = 0;
+    bool has = false;
     for (uint32_t k = 0; k < WAYS; ++k) {
-        ways |= (uint32_t)((recent[k] ^ tag) >> PLACE_BITS == 0U) << k;
+        has = has || (recent[k] ^ tag) >> PLACE_BITS == 0U;
     }
-    return ways;
+    return has;
 #endif
 }
 
+/*
+ * Which of the ways of a slot, as bits, have a tag and are near enough to copy from: those in all, and those from where
+ * no copy is open yet.
+ */
+typedef struct candidates {
+    uint32_t all, fresh;
+} candidates;
+
+static ALWAYS candidates candidates_in(const finder *f, const uint32_t *recent, uint32_t tag, uint32_t i) {
+    const uint32_t most = (i - f->oldest < MOST_DISTANCE) ? i - f->oldest : MOST_DISTANCE;
+#if TAB_X86
+    const __m128i places =
+        _mm_xor_si128(_mm_loadu_si128((const __m128i *)(const void *)recent), _mm_set1_epi32((int)tag));
+    const __m128i distances = _mm_sub_epi32(_mm_set1_epi32((int)i), places); /* negative with another tag */
+    __m128i open = _mm_setzero_si128();
+    for (uint32_t k = f->open_first; k < f->open_end; ++k) {
+        open = _mm_or_si128(open, _mm_cmpeq_epi32(distances, _mm_set1_epi32((int)f->open[k].distance)));
+    }
+    const __m128i far = _mm_or_si128(distances, _mm_sub_epi32(_mm_set1_epi32((int)most), distances));
+    const uint32_t all = ~(uint32_t)_mm_movemask_ps(_mm_castsi128_ps(far)) & 15U;
+    return (candidates){all, all & ~(uint32_t)_mm_movemask_ps(_mm_castsi128_ps(open))};
+#else
+    candidates c = {0, 0};
+    for (uint32_t k = 0; k < WAYS; ++k) {
+        const uint32_t distance = i - (recent[k] ^ tag);
+        const uint32_t bit = (uint32_t)(distance <= most) << k;
+        c.all |= bit;
+        c.fresh |= is_open(f, distance) ? 0U : bit;
+    }
+    return c;
+#endif
+}
+
+/* How far copies go that are open and cost less than the way to a node, or the pixel behind it. */
+static ALWAYS uint32_t end_before(const finder *f, uint32_t node) {
+    const uint32_t cost = f->nodes[node].cost;
+    uint32_t end = f->nodes[node].at + 1U;
+    for (uint32_t k = f->open_first; k < f->open_end; ++k) {
+        end = (f->open[k].cost <= cost) ? f->open[k].end : end; /* the later ones go farther and cost more */
+    }
+    return end;
+}
+
 /* Looks for copies of the pixels from i on, which begin with an edge. Returns whether there were any. */
-static inline __attribute__((always_inline)) bool look(finder *f, uint32_t node, const uint32_t *recent, uint32_t key,
-                                                       uint32_t i, bool is_quick) {
+static ALWAYS bool look(finder *f, uint32_t node, const uint32_t *recent, uint32_t key, uint32_t i, bool is_quick) {
     const uint32_t *p = f->p;
     const uint32_t tag = entry_of(key, 0);
     const uint32_t farthest = i - f->nodes[0].at;
-    bool is_found = false;
-    uint32_t must = i + 1U; /* a copy has to go beyond, since one that costs less reaches it */
-    for (uint32_t k = f->open_first; k < f->open_end && f->open[k].cost <= f->nodes[node].cost; ++k) {
-        must = f->open[k].end;
-    }
+    uint32_t must = end_before(f, node); /* a copy has to go beyond, since one that costs less reaches it */
     if (must >= i + ENOUGH) {
         return true;
     }
-    for (uint32_t ways = ways_with(recent, tag); ways != 0U; ways &= ways - 1U) {
+    if (!has_tag(recent, tag)) {
+        return false;
+    }
+    const candidates found = candidates_in(f, recent, tag, i);
+    bool is_found = found.all != found.fresh;
+    for (uint32_t ways = found.fresh; ways != 0U; ways &= ways - 1U) {
         const uint32_t c = recent[__builtin_ctz(ways)] ^ tag;
-        if (c < f->oldest || i - c > MOST_DISTANCE) {
-            break;
-        }
-        if (is_open(f, i - c)) {
-            is_found = true;
-            continue;
-        }
         if (p[c] != p[i] || p[c + must - i] != p[must]) {
             continue;
         }
@@ -369,19 +410,19 @@ static inline __attribute__((always_inline)) bool look(finder *f, uint32_t node,
 }
 
 /* Looks for copies at the edge i, unless many edges before had none, and remembers it. */
-static inline __attribute__((always_inline)) void look_and_remember(finder *f, uint32_t node, uint32_t i,
-                                                                    bool is_quick) {
+static ALWAYS void look_and_remember(finder *f, uint32_t node, uint32_t i, bool is_covered, bool is_quick) {
     const uint32_t patience = f->s->is_noisy ? NOISY_PATIENCE : PATIENCE;
     const uint32_t most_stride = f->s->is_noisy ? NOISY_STRIDE : STRIDE;
-    const uint32_t key = key_of(f->p + i, f->s->key_pixels);
-    if ((key & needed_at(f, i)) != 0U) {
+    if (is_dense(f, i) && !is_chosen(f->s, f->p + i)) {
         return;
     }
+    const uint32_t key = key_of(f->p + i, f->s->key_pixels);
     const bool longs = is_long(f, key);
     const uint32_t more = longs ? long_key_of(f->p + i) : 0U;
-    if (i >= f->look_from) {
+    if (i >= f->look_from && !is_covered) {
         bool is_found = longs && look(f, node, recent_long(f, more), more, i, is_quick);
-        is_found |= look(f, node, recent_of(f, key), key, i, is_quick);
+        const bool is_held = f->open_end != 0U && f->open[f->open_end - 1U].end >= i + HELD;
+        is_found |= is_held || look(f, node, recent_of(f, key), key, i, is_quick);
         f->missed = is_found ? 0U : f->missed + 1U;
         const uint32_t stride = f->missed >> patience;
         f->look_from = is_found ? i : i + 1U + ((stride < most_stride) ? stride : most_stride);
@@ -396,7 +437,7 @@ static inline __attribute__((always_inline)) void look_and_remember(finder *f, u
  * Takes the edges from i up to end into the memory. The cache gets the colours themselves, or for a trace 1 and the
  * pixels where they are.
  */
-static inline __attribute__((always_inline)) void pass(finder *f, uint32_t i, uint32_t end, bool is_trace) {
+static ALWAYS void pass(finder *f, uint32_t i, uint32_t end, bool is_trace) {
     const uint32_t bits = f->s->cache_bits;
     while (i < end) {
         const uint32_t base = i & ~63U;
@@ -404,14 +445,14 @@ static inline __attribute__((always_inline)) void pass(finder *f, uint32_t i, ui
         if (end - base < 64U) {
             edges &= (UINT64_C(1) << (end & 63U)) - 1U;
         }
-        const uint32_t needed = needed_at(f, i);
+        const bool dense = is_dense(f, i);
         for (; edges != 0U; edges &= edges - 1U) {
             const uint32_t n = base + (uint32_t)__builtin_ctzll(edges);
             if (bits != 0U) {
                 f->cache[tab_place_of(f->p[n], bits)] = is_trace ? n + 1U : f->p[n];
             }
-            const uint32_t key = key_of(f->p + n, f->s->key_pixels);
-            if ((key & needed) == 0U && n < f->keyed && n != 0U && !f->s->has_runs_only) {
+            if (n < f->keyed && n != 0U && !f->s->has_runs_only && (!dense || is_chosen(f->s, f->p + n))) {
+                const uint32_t key = key_of(f->p + n, f->s->key_pixels);
                 put(recent_of(f, key), entry_of(key, n));
                 if (is_long(f, key)) {
                     const uint32_t more = long_key_of(f->p + n);
@@ -434,7 +475,7 @@ static inline uint32_t pixel_price(const tab_search *s, uint32_t pixel, bool is_
 }
 
 /* Writes the way to a node, the last one, and begins again there. */
-static uint32_t write_way(finder *f, uint32_t last, tab_token *out) {
+static ALWAYS uint32_t write_way(finder *f, uint32_t last, tab_token *out) {
     tab_node *nodes = f->nodes;
     uint32_t count = 0;
     for (uint32_t n = last; n != 0U; n = nodes[n].from) {
@@ -460,16 +501,16 @@ static uint32_t write_way(finder *f, uint32_t last, tab_token *out) {
 }
 
 /* The cheapest way to j by a copy that is open, if it costs less than node says. Closes those that end there. */
-static inline void arrive(finder *f, uint32_t j, tab_node *node) {
+static ALWAYS void arrive(finder *f, uint32_t j, tab_node *node) {
+    uint32_t least = node->cost;
+    uint32_t best = OPEN;
     for (uint32_t k = f->open_first; k < f->open_end; ++k) {
-        const open_copy *c = &f->open[k];
-        if (c->cost >= node->cost) {
-            break;
-        }
-        const uint32_t cost = c->cost + f->length_price[j - c->start];
-        if (cost < node->cost) {
-            *node = (tab_node){.at = j, .cost = cost, .from = c->node, .distance = c->distance};
-        }
+        const uint32_t cost = f->open[k].cost + f->length_price[j - f->open[k].start];
+        best = (cost < least) ? k : best;
+        least = (cost < least) ? cost : least;
+    }
+    if (best != OPEN) {
+        *node = (tab_node){.at = j, .cost = least, .from = f->open[best].node, .distance = f->open[best].distance};
     }
     while (f->open_first < f->open_end && f->open[f->open_first].end <= j) {
         f->open_first += 1U;
@@ -480,8 +521,43 @@ static inline void arrive(finder *f, uint32_t j, tab_node *node) {
     }
 }
 
+/*
+ * Goes on for as long as all pixels are edges where no copy is open or looked for, as most are in a noisy picture.
+ * Returns the last node.
+ */
+static ALWAYS uint32_t pass_noise(finder *f, uint32_t n) {
+    const tab_search *s = f->s;
+    const uint32_t bits = s->cache_bits;
+    const uint32_t from = f->nodes[n].at;
+    const uint64_t edges = ~(f->left[from / 64U] | f->above[from / 64U]) >> (from & 63U);
+    const uint32_t most = (edges == UINT64_MAX) ? 64U : (uint32_t)__builtin_ctzll(~edges);
+    const uint32_t end = (f->to - from < most) ? f->to : from + most;
+    uint32_t cost = f->nodes[n].cost;
+    const bool has_keys = !s->has_runs_only;
+    for (uint32_t i = from; i < end; ++i) {
+        const uint32_t pixel = f->p[i];
+        if (has_keys && is_chosen(f->s, f->p + i)) {
+            if (i >= f->look_from) {
+                break;
+            }
+            const uint32_t key = key_of(f->p + i, s->key_pixels);
+            put(recent_of(f, key), entry_of(key, i));
+        }
+        bool is_cached = false;
+        if (bits != 0U) {
+            uint32_t *place = &f->cache[tab_place_of(pixel, bits)];
+            is_cached = *place == pixel;
+            *place = pixel;
+        }
+        cost += pixel_price(s, pixel, is_cached);
+        f->nodes[n + 1U] = (tab_node){.at = i + 1U, .cost = cost, .from = n, .distance = is_cached ? IS_CACHED : 0U};
+        n += 1U;
+    }
+    return n;
+}
+
 /* Goes from node to node: the edges, and the ends of copies. Returns how many tokens it has written. */
-static inline __attribute__((always_inline)) uint32_t find(finder *f, tab_token *out, bool is_quick) {
+static ALWAYS uint32_t find(finder *f, tab_token *out, bool is_quick) {
     const tab_search *s = f->s;
     const uint32_t bits = s->cache_bits;
     uint32_t written = 0;
@@ -489,9 +565,23 @@ static inline __attribute__((always_inline)) uint32_t find(finder *f, tab_token 
     uint32_t i = f->from;
     f->nodes[0] = (tab_node){.at = i};
     while (i < f->to) {
+        if (s->is_noisy && f->open_end == 0U && n + 64U < NODES && is_dense(f, i) &&
+            (s->has_runs_only || (i != 0U && i + 64U < f->keyed))) {
+            n = pass_noise(f, n);
+            i = f->nodes[n].at;
+            if (i == f->to) {
+                break;
+            }
+        }
         const bool edge = is_edge(f, i);
         const uint32_t pixel = f->p[i];
         bool is_cached = false;
+        bool is_covered = false;
+        if ((f->above[i / 64U] >> (i & 63U) & 1U) != 0U && !is_open(f, s->width)) {
+            const uint32_t run = tab_run_from(f->above, i);
+            open_at(f, n, i + run, s->width, f->above_price);
+            is_covered = run >= COVERED;
+        }
         if (edge) {
             if (bits != 0U) {
                 uint32_t *place = &f->cache[tab_place_of(pixel, bits)];
@@ -499,14 +589,11 @@ static inline __attribute__((always_inline)) uint32_t find(finder *f, tab_token 
                 *place = pixel;
             }
             if (!s->has_runs_only && i < f->keyed && i != 0U) {
-                look_and_remember(f, n, i, is_quick);
+                look_and_remember(f, n, i, is_covered, is_quick);
             }
         } else {
             is_cached = bits != 0U;
             open_at(f, n, next_edge(f, i), 1, f->left_price);
-        }
-        if ((f->above[i / 64U] >> (i & 63U) & 1U) != 0U && !is_open(f, s->width)) {
-            open_at(f, n, i + tab_run_from(f->above, i), s->width, f->above_price);
         }
         uint32_t j = i + 1U;
         if (!edge && !(j < f->to && is_edge(f, j)) && f->open_end != 0U) {
@@ -546,12 +633,6 @@ static inline __attribute__((always_inline)) uint32_t find(finder *f, tab_token 
     return written + write_way(f, n, out + written);
 }
 
-#if TAB_X86
-static TAB_AVX2 uint32_t find_quickly(finder *f, tab_token *out) {
-    return find(f, out, true);
-}
-#endif
-
 uint32_t tab_slot_bits(uint32_t size) {
     uint32_t bits = MOST_SLOT_BITS;
     while (bits > LEAST_SLOT_BITS && size >> (bits + 1U) == 0U) {
@@ -577,7 +658,7 @@ bool tab_memory_open(tab_memory *m, uint32_t size) {
     return true;
 }
 
-static finder finder_for(const tab_search *s, uint32_t (*recent)[WAYS], uint32_t *cache) {
+static ALWAYS finder finder_for(const tab_search *s, uint32_t (*recent)[WAYS], uint32_t *cache) {
     return (finder){
         .s = s,
         .p = s->pixels,
@@ -619,23 +700,39 @@ void tab_memory_join(const tab_search *s, tab_memory *m, const tab_trace *traces
     }
 }
 
-uint32_t tab_find(const tab_search *s, tab_memory *m, uint32_t from, uint32_t to, tab_token *out) {
+/* Sets the search up and does it. */
+static ALWAYS uint32_t search(const tab_search *s, tab_memory *m, uint32_t from, uint32_t to, tab_token *out,
+                              bool is_quick) {
     finder f = finder_for(s, m->recent, m->cache);
     f.nodes = m->nodes;
     f.from = from;
     f.to = to;
     f.oldest = (from > MOST_DISTANCE) ? from - MOST_DISTANCE : 1U;
-    for (uint32_t l = 1; l <= MOST_LENGTH && l <= to - from; ++l) {
-        f.length_price[l] = s->prices->length[tab_prefix_of(l).symbol];
+    for (uint32_t l = 1; l <= MOST_LENGTH && l <= to - from;) {
+        const tab_prefix prefix = tab_prefix_of(l);
+        for (uint32_t k = 0; k < 1U << prefix.extra_bits; ++k) { /* all lengths of a symbol */
+            f.length_price[l++] = s->prices->length[prefix.symbol];
+        }
     }
     uint32_t code;
     f.left_price = distance_price(&f, 1, &code);
     f.above_price = distance_price(&f, s->width, &code);
+    return find(&f, out, is_quick);
+}
+
+#if TAB_X86
+static TAB_AVX2 uint32_t search_quickly(const tab_search *s, tab_memory *m, uint32_t from, uint32_t to,
+                                        tab_token *out) {
+    return search(s, m, from, to, out, true);
+}
+#endif
+
+uint32_t tab_find(const tab_search *s, tab_memory *m, uint32_t from, uint32_t to, tab_token *out) {
     m->end = to;
 #if TAB_X86
     if (tab_cpu_has_avx2()) {
-        return find_quickly(&f, out);
+        return search_quickly(s, m, from, to, out);
     }
 #endif
-    return find(&f, out, false);
+    return search(s, m, from, to, out, false);
 }
