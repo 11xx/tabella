@@ -11,7 +11,7 @@ libwebp tries many ways to code a picture and looks at every pixel in each. This
 5. **Copies.** Each place where a copy could begin or end is a node, and the cheapest way from the first pixel to the last one is written. So a copy is only taken when it costs less than the pixels or the cached colours that it stands for. Copies are looked for where an edge begins, among the last places with the same pixels. (`find.c`)
 6. **Codes.** Tiles are sorted into at most 24 groups by a few counts, and groups are joined while that saves bits. Then each tile moves to the group in which its symbols cost least. Each group has its own codes, whose lengths are chosen so that they and the text written with them are small together. (`groups.c`, `codes_out.c`)
 
-Copies are searched in strips of 256 Ki pixels, each of which may look back into the ones before. The strips are the same for any number of threads, and so is the file.
+Copies are searched in strips of 128 Ki pixels, or a 64th of a larger picture, each of which may look back into the ones before. The strips are the same for any number of threads, and so is the file.
 
 ## Animations
 

@@ -8,7 +8,8 @@
 #include "groups.h"
 
 enum {
-    STRIP = 1 << 18, /* pixels that a thread takes at a time, about */
+    STRIP = 1 << 17, /* pixels that a thread takes at a time, about */
+    MOST_STRIPS = 64, /* about; larger pictures have larger ones, as each strip looks at what all before it left */
     LEAST_TILES = 3000, /* or tiles are as small as they can be */
     LEAST_GROUPED = 4096, /* pixels, or all share their codes */
     LEAST_TILE_BITS = 3,
@@ -288,7 +289,8 @@ static bool trace_strips(writing *w, tab_pool *pool) {
 static bool open_strips(writing *w, tab_pool *pool) {
     const uint32_t width = w->s->width;
     const uint32_t side = 1U << w->tile_bits;
-    const uint32_t rows = (STRIP / width / side + 1U) * side;
+    const uint32_t pixels = (w->s->size / MOST_STRIPS > STRIP) ? w->s->size / MOST_STRIPS : STRIP;
+    const uint32_t rows = (pixels / width / side + 1U) * side;
     w->strip_count = ((w->s->size / w->s->width) + rows - 1U) / rows;
     w->worker_count = tab_pool_threads(pool);
     w->strips = calloc(w->strip_count, sizeof *w->strips);
