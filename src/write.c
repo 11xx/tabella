@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <pthread.h>
 #include <unistd.h>
 
 #include "container_out.h"
@@ -340,7 +341,11 @@ static uint32_t choose_threads(const tabella_options *options, uint32_t size) {
     const uint32_t most = size / THREAD_PIXELS + 1U;
     uint32_t threads = (options != NULL) ? options->threads : 0U;
     if (threads == 0U) {
+#ifdef _WIN32
+        const long online = pthread_num_processors_np();
+#else
         const long online = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
         threads = (online < 1) ? 1U : (online < USUAL_THREADS) ? (uint32_t)online : USUAL_THREADS;
     }
     return (threads < most) ? threads : most;
