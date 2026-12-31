@@ -10,6 +10,18 @@ enum {
     MOST_SYMBOLS = TAB_FIRST_CACHED + (1 << TAB_MOST_CACHE_BITS),
 };
 
+tab_in tab_in_refilled_slowly(tab_in in) {
+    while (in.count <= 56U) {
+        if (in.next < in.end) {
+            in.held |= (uint64_t)*in.next++ << in.count;
+        } else {
+            in.behind = (in.behind < 1U << 30U) ? in.behind + 8U : in.behind;
+        }
+        in.count += 8U;
+    }
+    return in;
+}
+
 /* The symbols that a code has, in rising order, and how long their codes are. */
 typedef struct lengths {
     uint32_t used;
@@ -29,7 +41,8 @@ static bool make_room(tab_groups *g, uint32_t more) {
         return true;
     }
     const uint64_t room = (uint64_t)g->room * 2U + more;
-    if (room > UINT32_MAX || room * sizeof *g->parts > g->most) {
+    const uint64_t left = g->most + (uint64_t)g->room * sizeof *g->parts;
+    if (room > UINT32_MAX || room * sizeof *g->parts > left) {
         return false;
     }
     uint32_t *parts = realloc(g->parts, (size_t)room * sizeof *parts);
@@ -38,6 +51,7 @@ static bool make_room(tab_groups *g, uint32_t more) {
     }
     g->parts = parts;
     g->room = (uint32_t)room;
+    g->most = (size_t)(left - room * sizeof *parts);
     return true;
 }
 
@@ -280,22 +294,25 @@ static tab_result read_group(tab_groups *g, tab_group *o, tab_in *in, uint32_t g
     return TAB_FINE;
 }
 
-tab_result tab_groups_read(tab_groups *g, tab_in *in, uint32_t count, uint32_t cache_bits) {
-    if (count > g->most / sizeof *g->at) {
-        return TAB_FULL;
-    }
-    g->at = malloc(count * sizeof *g->at);
+tab_result tab_groups_read(tab_groups *g, tab_in *in, uint32_t listed, const uint32_t *places, uint32_t count,
+                           uint32_t cache_bits) {
+    const bool has_unused = places != NULL && count < listed;
+    const size_t size = ((size_t)count + (has_unused ? 1U : 0U)) * sizeof *g->at;
+    g->at = (size <= g->most) ? malloc(size) : NULL;
     if (g->at == NULL) {
         return TAB_FULL;
     }
     g->count = count;
-    g->most -= count * sizeof *g->at;
+    g->most -= size;
     const uint32_t greens = TAB_FIRST_CACHED + ((cache_bits != 0U) ? 1U << cache_bits : 0U);
-    for (uint32_t i = 0; i < count; ++i) {
-        const tab_result result = read_group(g, &g->at[i], in, greens);
+    for (uint32_t i = 0; i < listed; ++i) {
+        const uint32_t place = (places != NULL) ? places[i] : i;
+        const uint32_t used = g->used;
+        const tab_result result = read_group(g, &g->at[(place < count) ? place : count], in, greens);
         if (result != TAB_FINE) {
             return result;
         }
+        g->used = (place < count) ? g->used : used;
     }
     return TAB_FINE;
 }

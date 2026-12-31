@@ -9,7 +9,7 @@
 #include <immintrin.h>
 #endif
 
-static inline uint32_t distance_of(uint32_t code, uint32_t width) {
+static TAB_INLINE uint32_t distance_of(uint32_t code, uint32_t width) {
     if (code > TAB_NEAR_CODES) {
         return code - TAB_NEAR_CODES;
     }
@@ -23,14 +23,14 @@ static inline uint32_t take_green(tab_in *in, const uint32_t *parts, const tab_g
 }
 
 /* Takes a red, a blue or an alpha. */
-static inline uint32_t take_byte(tab_in *in, const uint32_t *parts, const tab_group *g, tab_code code,
-                                 const uint16_t *entries) {
+static TAB_INLINE uint32_t take_byte(tab_in *in, const uint32_t *parts, const tab_group *g, tab_code code,
+                                     const uint16_t *entries) {
     return tab_take_symbol(in, parts, g, code, TAB_BYTE_BITS, entries[in->held & ((1U << TAB_BYTE_BITS) - 1U)]);
 }
 
 /* Takes the rest of a copy whose green symbol has been taken. */
-static inline void take_copy(tab_in *in, const uint32_t *parts, const tab_group *g, uint32_t symbol, uint32_t width,
-                             uint32_t *length, uint32_t *distance) {
+static TAB_INLINE void take_copy(tab_in *in, const uint32_t *parts, const tab_group *g, uint32_t symbol, uint32_t width,
+                                 uint32_t *length, uint32_t *distance) {
     *length = tab_take_value(in, symbol - TAB_FIRST_LENGTH);
     tab_in_refill(in);
     const uint32_t e = g->distance[in->held & ((1U << TAB_DISTANCE_BITS) - 1U)];
@@ -38,7 +38,7 @@ static inline void take_copy(tab_in *in, const uint32_t *parts, const tab_group 
     *distance = distance_of(tab_take_value(in, code), width);
 }
 
-static inline uint32_t take_rest(tab_in *in, const uint32_t *parts, const tab_group *g, uint32_t green) {
+static TAB_INLINE uint32_t take_rest(tab_in *in, const uint32_t *parts, const tab_group *g, uint32_t green) {
     if (g->is_green_only) {
         return g->rest | green << 8U;
     }
@@ -73,8 +73,8 @@ static TAB_AVX2 inline void repeat_quickly(uint8_t *to, size_t apart, size_t lef
 #endif
 
 /* Copies pixels to where they may overlap those behind them. */
-static inline void copy_pixels(uint8_t *to, uint32_t distance, uint32_t count, uint32_t bytes, const uint8_t *end,
-                               bool has_avx2) {
+static TAB_INLINE void copy_pixels(uint8_t *to, uint32_t distance, uint32_t count, uint32_t bytes, const uint8_t *end,
+                                   bool has_avx2) {
     size_t left = (size_t)count * bytes;
     size_t apart = (size_t)distance * bytes;
     const uint8_t *from = to - apart;
@@ -114,7 +114,7 @@ typedef struct place {
 } place;
 
 /* Moves over pixels without a division, since most steps stay in their row. */
-static inline void move(place *p, uint32_t pixels, uint32_t width) {
+static TAB_INLINE void move(place *p, uint32_t pixels, uint32_t width) {
     p->x += pixels;
     while (p->x >= width) {
         p->x -= width;
@@ -122,7 +122,7 @@ static inline void move(place *p, uint32_t pixels, uint32_t width) {
     }
 }
 
-static inline const tab_group *group_at(const tab_stream *s, place p) {
+static TAB_INLINE const tab_group *group_at(const tab_stream *s, place p) {
     if (s->tiles == NULL) {
         return s->groups.at;
     }
@@ -131,7 +131,7 @@ static inline const tab_group *group_at(const tab_stream *s, place p) {
 }
 
 /* How many pixels follow with the same group for sure. */
-static inline uint32_t stay_at(const tab_stream *s, place p) {
+static TAB_INLINE uint32_t stay_at(const tab_stream *s, place p) {
     if (s->tiles == NULL) {
         return UINT32_MAX;
     }
@@ -294,9 +294,8 @@ typedef struct traits {
     bool has_avx2;
 } traits;
 
-static inline __attribute__((always_inline)) void remember(uint32_t *cache, uint32_t shift, const tab_paint *paint,
-                                                           const uint8_t *end, uint32_t count, uint32_t there,
-                                                           traits is) {
+static TAB_INLINE void remember(uint32_t *cache, uint32_t shift, const tab_paint *paint, const uint8_t *end,
+                                uint32_t count, uint32_t there, traits is) {
 #if TAB_X86
     if (is.has_avx2 && there > 8U) {
         const eight e = eight_of(paint, is.bytes, shift);
@@ -308,9 +307,8 @@ static inline __attribute__((always_inline)) void remember(uint32_t *cache, uint
     remember_painted(cache, shift, paint, end - (size_t)count * is.bytes, count, is.bytes);
 }
 
-static inline __attribute__((always_inline)) tab_result read_pixels(tab_in *stream, const tab_stream *s,
-                                                                    const tab_paint *paint, uint32_t *cache,
-                                                                    tab_span *span, uint32_t most, traits is) {
+static TAB_INLINE tab_result read_pixels(tab_in *stream, const tab_stream *s, const tab_paint *paint, uint32_t *cache,
+                                         tab_span *span, uint32_t most, traits is) {
     tab_in in = *stream;
     const uint32_t *parts = s->groups.parts;
     const uint32_t size = s->width * s->height;
@@ -337,7 +335,9 @@ static inline __attribute__((always_inline)) tab_result read_pixels(tab_in *stre
                     if (pixel < least) {
                         return TAB_UNFIT;
                     }
-                    stored = is.is_coded ? pixel : tab_paint_of(paint, pixel);
+                    stored = is.is_coded                                 ? pixel
+                             : (!is.has_cache && paint->colours != NULL) ? paint->colours[symbol]
+                                                                         : tab_paint_of(paint, pixel);
                     if (is.has_cache) {
                         cache[slot_of(pixel, shift)] = stored;
                     }
@@ -374,9 +374,8 @@ static inline __attribute__((always_inline)) tab_result read_pixels(tab_in *stre
 }
 
 /* The same code for each kind of picture, which compilers make faster when they know the kind and the processor. */
-static inline __attribute__((always_inline)) tab_result read_any(tab_in *in, const tab_stream *s,
-                                                                 const tab_paint *paint, uint32_t *cache,
-                                                                 tab_span *span, uint32_t most, bool has_avx2) {
+static TAB_INLINE tab_result read_any(tab_in *in, const tab_stream *s, const tab_paint *paint, uint32_t *cache,
+                                      tab_span *span, uint32_t most, bool has_avx2) {
 #define READ(BYTES, CACHED, CODED)                                                                                     \
     read_pixels(in, s, paint, cache, span, most,                                                                       \
                 (traits){.bytes = (BYTES), .has_cache = (CACHED), .is_coded = (CODED), .has_avx2 = has_avx2})

@@ -15,21 +15,15 @@ typedef struct tab_in {
     const uint8_t *end;
 } tab_in;
 
-static inline void tab_in_refill_slowly(tab_in *in) {
-    while (in->count <= 56U) {
-        if (in->next < in->end) {
-            in->held |= (uint64_t)*in->next++ << in->count;
-        } else {
-            in->behind = (in->behind < 1U << 30U) ? in->behind + 8U : in->behind;
-        }
-        in->count += 8U;
-    }
-}
+#define TAB_INLINE inline __attribute__((always_inline))
+
+/* Near the end. Takes and returns a value, as a reader whose address is passed on could not stay in registers. */
+tab_in tab_in_refilled_slowly(tab_in in);
 
 /* At least 56 bits are held afterwards. */
-static inline void tab_in_refill(tab_in *in) {
+static TAB_INLINE void tab_in_refill(tab_in *in) {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-    if (in->end - in->next >= 8) {
+    if (__builtin_expect(in->end - in->next >= 8, 1)) {
         uint64_t word;
         memcpy(&word, in->next, 8);
         in->held |= word << in->count;
@@ -38,10 +32,10 @@ static inline void tab_in_refill(tab_in *in) {
         return;
     }
 #endif
-    tab_in_refill_slowly(in);
+    *in = tab_in_refilled_slowly(*in);
 }
 
-static inline void tab_in_drop(tab_in *in, uint32_t count) {
+static TAB_INLINE void tab_in_drop(tab_in *in, uint32_t count) {
     in->held >>= count;
     in->count -= count;
 }

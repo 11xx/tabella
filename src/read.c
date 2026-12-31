@@ -100,7 +100,7 @@ static tab_result read_small(reader *r, uint32_t width, uint32_t height, uint32_
     tab_stream s = {.width = width, .height = height, .groups = {.most = r->memory}};
     tab_result result = read_cache_bits(r, &s.cache_bits);
     if (result == TAB_FINE) {
-        result = tab_groups_read(&s.groups, &r->in, 1, s.cache_bits);
+        result = tab_groups_read(&s.groups, &r->in, 1, NULL, 1, s.cache_bits);
     }
     if (result == TAB_FINE) {
         *out = take_words(r, (size_t)width * height);
@@ -167,26 +167,53 @@ static tab_result read_changes(reader *r, uint32_t *width, uint32_t height) {
     return TAB_FINE;
 }
 
+/* Gives each group that a tile uses a place, in the order in which they are met. A file may list others as well. */
+static uint32_t *place_groups(uint32_t *tiles, uint32_t count, uint32_t *listed, uint32_t *used) {
+    for (uint32_t t = 0; t < count; ++t) {
+        tiles[t] = tiles[t] >> 8U & 0xFFFFU;
+        *listed = (tiles[t] >= *listed) ? tiles[t] + 1U : *listed;
+    }
+    uint32_t *places = malloc(*listed * sizeof *places);
+    if (places == NULL) {
+        return NULL;
+    }
+    for (uint32_t g = 0; g < *listed; ++g) {
+        places[g] = UINT32_MAX;
+    }
+    *used = 0;
+    for (uint32_t t = 0; t < count; ++t) {
+        uint32_t *place = &places[tiles[t]];
+        if (*place == UINT32_MAX) {
+            *place = (*used)++;
+        }
+        tiles[t] = *place;
+    }
+    return places;
+}
+
 /* How the pixels themselves are coded. */
 static tab_result read_stream(reader *r, tab_stream *s, uint32_t **tiles) {
     tab_result result = read_cache_bits(r, &s->cache_bits);
-    uint32_t groups = 1;
+    uint32_t listed = 1;
+    uint32_t used = 1;
+    uint32_t *places = NULL;
     if (result == TAB_FINE && tab_in_take(&r->in, 1) != 0U) {
         s->tile_bits = tab_in_take(&r->in, 3) + 2U;
         const uint32_t across = tiles_of(s->width, s->tile_bits);
         const uint32_t down = tiles_of(s->height, s->tile_bits);
         result = read_small(r, across, down, tiles);
-        for (uint32_t t = 0; result == TAB_FINE && t < across * down; ++t) {
-            const uint32_t group = (*tiles)[t] >> 8U & 0xFFFFU;
-            (*tiles)[t] = group;
-            groups = (group >= groups) ? group + 1U : groups;
+        if (result == TAB_FINE) {
+            places = place_groups(*tiles, across * down, &listed, &used);
+            result = (places != NULL) ? TAB_FINE : TAB_FULL;
         }
-        s->tiles = (groups > 1U) ? *tiles : NULL;
+        s->tiles = (used > 1U) ? *tiles : NULL;
     }
     if (result == TAB_FINE) {
         s->groups.most = r->memory;
-        result = tab_groups_read(&s->groups, &r->in, groups, s->cache_bits);
+        result = tab_groups_read(&s->groups, &r->in, listed, places, used, s->cache_bits);
+        r->memory = s->groups.most;
     }
+    free(places);
     return result;
 }
 

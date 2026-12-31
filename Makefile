@@ -42,7 +42,7 @@ FIRST ?= 0
 RANDOM_COUNT ?= 600
 DAMAGE_COUNT ?= 300
 CONTAINER_COUNT ?= 20000
-TESTS = random damage container extras play animate no_memory calls
+TESTS = random damage limits container extras play animate no_memory calls
 test: $(TESTS:%=$(OUT)/%.txt)
 $(OUT)/random.txt: RUN = $(FIRST) $(RANDOM_COUNT)
 $(OUT)/extras.txt $(OUT)/play.txt $(OUT)/animate.txt: RUN = $(FIRST) 1000
@@ -68,7 +68,7 @@ check-plain:
 	$(MAKE) --no-print-directory OUT=$(OUT)/plain WERROR=-Werror CFLAGS='-O2 -DTAB_PLAIN' test
 check-threads:
 	$(MAKE) --no-print-directory OUT=$(OUT)/thread WERROR=-Werror CFLAGS='-O1 -g -fsanitize=thread' \
-	    RANDOM_COUNT=60 $(OUT)/thread/random.txt $(OUT)/thread/animate.txt
+	    RANDOM_COUNT=60 $(OUT)/thread/random.txt $(OUT)/thread/limits.txt $(OUT)/thread/animate.txt
 check-header:
 	$(CXX) -std=c++20 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c++ include/tabella.h
 

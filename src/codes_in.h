@@ -63,24 +63,28 @@ typedef struct tab_groups {
     uint32_t count;
     uint32_t *parts; /* the entries of codes that are longer than their tables look */
     uint32_t used, room;
-    size_t most; /* bytes */
+    size_t most; /* bytes that may still be taken */
 } tab_groups;
 
-/* Reads the codes of count groups. The caller frees them in any case. */
-tab_result tab_groups_read(tab_groups *g, tab_in *in, uint32_t count, uint32_t cache_bits);
+/*
+ * Reads the codes of the groups that a file lists, and keeps count of them, each at its place. Those that no tile uses
+ * have UINT32_MAX. Without places all are kept in their order. The caller frees them in any case.
+ */
+tab_result tab_groups_read(tab_groups *g, tab_in *in, uint32_t listed, const uint32_t *places, uint32_t count,
+                           uint32_t cache_bits);
 void tab_groups_free(tab_groups *g);
 
 /* The entry behind one that goes on. */
-static inline uint32_t tab_go_on(const tab_in *in, const uint32_t *parts, const tab_group *g, tab_code code,
-                                 uint32_t bits, uint32_t e) {
+static TAB_INLINE uint32_t tab_go_on(const tab_in *in, const uint32_t *parts, const tab_group *g, tab_code code,
+                                     uint32_t bits, uint32_t e) {
     const uint32_t deeper = g->part_bits[code];
     const uint32_t inside = (uint32_t)(in->held >> bits) & ((1U << deeper) - 1U);
     return parts[g->first_part[code] + (e >> TAB_ENTRY_SHIFT << deeper) + inside];
 }
 
 /* Takes the rest of a symbol of up to 15 bits, which have to be there, after its entry was looked up. */
-static inline uint32_t tab_take_symbol(tab_in *in, const uint32_t *parts, const tab_group *g, tab_code code,
-                                       uint32_t bits, uint32_t e) {
+static TAB_INLINE uint32_t tab_take_symbol(tab_in *in, const uint32_t *parts, const tab_group *g, tab_code code,
+                                           uint32_t bits, uint32_t e) {
     if (__builtin_expect((e & TAB_ENTRY_GOES_ON) != 0U, 0)) {
         e = tab_go_on(in, parts, g, code, bits, e);
     }
@@ -89,7 +93,7 @@ static inline uint32_t tab_take_symbol(tab_in *in, const uint32_t *parts, const 
 }
 
 /* A length or a distance: how many bits follow stands above the two bits that go before them. */
-static inline uint32_t tab_take_value(tab_in *in, uint32_t symbol) {
+static TAB_INLINE uint32_t tab_take_value(tab_in *in, uint32_t symbol) {
     const uint32_t bits = symbol >> 2U;
     const uint32_t value = ((symbol & 3U) << bits) + (uint32_t)(in->held & ((UINT64_C(1) << bits) - 1U)) + 1U;
     tab_in_drop(in, bits);

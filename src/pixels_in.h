@@ -42,11 +42,9 @@ enum {
 tab_result tab_read_pixels(tab_in *in, const tab_stream *s, const tab_paint *paint, uint32_t *cache, tab_span *span,
                            uint32_t most);
 
+/* A pixel as it is stored, without colours to look up. */
 static inline uint32_t tab_paint_of(const tab_paint *p, uint32_t argb) {
     const uint32_t green = argb >> 8U & 255U;
-    if (p->colours != NULL) {
-        return p->colours[green];
-    }
     const uint32_t more = p->adds_green ? green : 0U;
     const uint32_t red = ((argb >> 16U) + more) & 255U;
     const uint32_t blue = (argb + more) & 255U;
