@@ -60,6 +60,10 @@ $(OUT)/tests/no_memory: tests/no_memory.c $(LIBRARY) Makefile
 	@mkdir -p $(@D)
 	$(CC) $(FLAGS) $< $(LIBRARY) -o $@ -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc -lwebp -lm
 
+$(OUT)/tests/odd: tests/odd.c $(LIBRARY) Makefile
+	@mkdir -p $(@D)
+	$(CC) $(FLAGS) $< $(LIBRARY) -o $@ -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free -lwebp -lm
+
 try: $(OUT)/tests/try $(OUT)/tests/time_read
 
 # RUNNER starts programs for another processor, such as qemu-aarch64 for CC=aarch64-linux-gnu-gcc.
@@ -71,14 +75,16 @@ DAMAGE_COUNT ?= 300
 CONTAINER_COUNT ?= 20000
 LOSSY_COUNT ?= 1700
 STREAM_COUNT ?= 1500
+ODD_COUNT ?= 600
 # The linker of macOS cannot put itself between a program and malloc.
 TESTS = random lossy streams damage limits container extras play animate calls \
-    $(if $(filter Darwin,$(shell uname)),,no_memory)
+    $(if $(filter Darwin,$(shell uname)),,no_memory odd)
 test: $(TESTS:%=$(OUT)/%.txt)
 $(OUT)/random.txt: RUN = $(FIRST) $(RANDOM_COUNT)
 $(OUT)/extras.txt $(OUT)/play.txt $(OUT)/animate.txt: RUN = $(FIRST) 1000
 $(OUT)/lossy.txt: RUN = $(FIRST) $(LOSSY_COUNT)
 $(OUT)/streams.txt: RUN = $(FIRST) $(STREAM_COUNT)
+$(OUT)/odd.txt: RUN = $(FIRST) $(ODD_COUNT)
 $(OUT)/damage.txt: RUN = $(FIRST) $(DAMAGE_COUNT)
 $(OUT)/container.txt: RUN = $(FIRST) $(CONTAINER_COUNT)
 $(OUT)/%.txt: $(OUT)/tests/% always
@@ -103,8 +109,8 @@ check-plain:
 check-threads:
 	$(MAKE) --no-print-directory OUT=$(OUT)/thread WERROR=-Werror \
 	    CFLAGS='-O1 -g -DTAB_THREAD_PIXELS=1000 -fsanitize=thread' \
-	    RANDOM_COUNT=60 LOSSY_COUNT=300 STREAM_COUNT=300 $(OUT)/thread/random.txt $(OUT)/thread/limits.txt \
-	    $(OUT)/thread/animate.txt $(OUT)/thread/lossy.txt $(OUT)/thread/streams.txt
+	    RANDOM_COUNT=60 LOSSY_COUNT=300 STREAM_COUNT=300 ODD_COUNT=100 $(OUT)/thread/random.txt $(OUT)/thread/limits.txt \
+	    $(OUT)/thread/animate.txt $(OUT)/thread/lossy.txt $(OUT)/thread/streams.txt $(OUT)/thread/odd.txt
 check-header:
 	$(CXX) -std=c++20 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c++ include/tabella.h
 

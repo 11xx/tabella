@@ -56,6 +56,7 @@ One thread holds two rows of blocks at a time, several hold two more than there 
 `make -j8 check` builds the library four ways: plainly, with the address and undefined behaviour sanitizers, without vector code, and with the thread sanitizer. Each build
 
 - writes random pictures, reads them with libwebp and by itself, and reads what libwebp writes of them, in all layouts;
+- reads random files that follow the standard and that no encoder makes, with every change in any order, codes of up to 15 bits and groups that no tile uses, sound and broken, as libwebp does (`tests/any_stream.h`, `tests/odd.c`);
 - lays out files from random chunks and finds the same parts as libwebp's demuxer;
 - reads lossy files of libwebp's writer with random settings, and random streams that use all that the format has, with one thread and with several, and compares with what libwebp reads;
 - plays random animations that libwebp joined from lossless and lossy frames, and has libwebp play those that it wrote, with the same pixels each time;
