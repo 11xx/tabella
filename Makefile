@@ -65,7 +65,7 @@ check-strict:
 check-sanitized:
 	$(MAKE) --no-print-directory OUT=$(OUT)/sanitized WERROR=-Werror CFLAGS='-O1 -g $(SANITIZERS)' test
 check-plain:
-	$(MAKE) --no-print-directory OUT=$(OUT)/plain WERROR=-Werror CFLAGS='-O2 -DWT_PLAIN' test
+	$(MAKE) --no-print-directory OUT=$(OUT)/plain WERROR=-Werror CFLAGS='-O2 -DTAB_PLAIN' test
 check-threads:
 	$(MAKE) --no-print-directory OUT=$(OUT)/thread WERROR=-Werror CFLAGS='-O1 -g -fsanitize=thread' \
 	    RANDOM_COUNT=60 $(OUT)/thread/random.txt $(OUT)/thread/animate.txt
