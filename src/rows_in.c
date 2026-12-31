@@ -5,6 +5,7 @@
 
 #include <pthread.h>
 
+#include "fresh.h"
 #include "pool.h"
 
 enum {
@@ -12,6 +13,7 @@ enum {
     HANDED = 1 << 16, /* pixels that are handed to another thread at once */
     WINDOW = 2 * TAB_FARTHEST, /* coded pixels that are kept of a large picture */
     LEAST_SHARED = 1 << 19, /* pixels for which it pays to start another thread */
+    LEAST_FRESH = 1 << 20, /* bytes for which it pays to start a thread that only finds memory */
     SPARE = 16, /* pixels behind those of a row */
 };
 
@@ -36,10 +38,45 @@ static bool is_direct(const tab_rows *r) {
     return true;
 }
 
-static tab_result read_whole(tab_rows *r, const tab_paint *paint, uint8_t *out) {
-    const uint32_t size = r->stream->width * r->stream->height;
-    tab_span span = {.next = out, .end = out + (size_t)size * paint->bytes};
-    return tab_read_pixels(&r->in, r->stream, paint, r->cache, &span, size);
+typedef struct whole {
+    tab_rows *r;
+    const tab_paint *paint;
+    uint8_t *out;
+    size_t size; /* bytes */
+    tab_result result;
+} whole;
+
+static tab_result read_whole(whole *w) {
+    tab_span span = {.next = w->out, .end = w->out + w->size};
+    const tab_stream *s = w->r->stream;
+    return tab_read_pixels(&w->r->in, s, w->paint, w->r->cache, &span, s->width * s->height);
+}
+
+/* The first task reads, and the others see to it that there is memory. */
+static void whole_task(void *context, uint32_t worker, uint32_t index) {
+    whole *w = context;
+    (void)worker;
+    if (index == 0U) {
+        w->result = read_whole(w);
+        return;
+    }
+    const size_t from = (size_t)index * TAB_FRESH_STEP;
+    tab_freshen(w->out + from, (w->size - from < TAB_FRESH_STEP) ? w->size - from : TAB_FRESH_STEP);
+}
+
+static tab_result read_whole_shared(tab_rows *r, const tab_paint *paint, uint8_t *out) {
+    whole w = {.r = r, .paint = paint, .out = out};
+    w.size = (size_t)r->stream->width * r->stream->height * paint->bytes;
+    if (r->threads > 1U && w.size >= LEAST_FRESH && tab_is_fresh(out, w.size)) {
+        tab_pool *pool = tab_pool_open(2);
+        if (pool != NULL && tab_pool_threads(pool) > 1U) {
+            tab_pool_run(pool, (uint32_t)((w.size + TAB_FRESH_STEP - 1U) / TAB_FRESH_STEP), whole_task, &w);
+            tab_pool_close(pool);
+            return w.result;
+        }
+        tab_pool_close(pool);
+    }
+    return read_whole(&w);
 }
 
 static tab_result read_directly(tab_rows *r) {
@@ -63,17 +100,17 @@ static tab_result read_directly(tab_rows *r) {
     }
     const size_t row = (size_t)t->width * t->bytes;
     if (t->stride == row) {
-        return read_whole(r, &paint, t->pixels);
+        return read_whole_shared(r, &paint, t->pixels);
     }
-    uint8_t *whole = (row * t->height <= r->memory) ? malloc(row * t->height) : NULL;
-    if (whole == NULL) {
+    uint8_t *packed = (row * t->height <= r->memory) ? malloc(row * t->height) : NULL;
+    if (packed == NULL) {
         return TAB_FULL;
     }
-    const tab_result result = read_whole(r, &paint, whole);
+    const tab_result result = read_whole_shared(r, &paint, packed);
     for (uint32_t y = 0; result == TAB_FINE && y < t->height; ++y) {
-        memcpy(t->pixels + y * t->stride, whole + y * row, row);
+        memcpy(t->pixels + y * t->stride, packed + y * row, row);
     }
-    free(whole);
+    free(packed);
     return result;
 }
 
