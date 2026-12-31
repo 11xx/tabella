@@ -4,17 +4,23 @@
 #include <string.h>
 
 #include "cpu.h"
-#include "log2.h"
+#include "weigh.h"
 
 #if TAB_X86
 #include <immintrin.h>
 #endif
 
+/* Bits that a code takes itself: with a single kind of symbol, or always, and for each one that occurs. */
+#define ONE_KIND 12.0F
+#define FOR_CODE 30.0F
+#define FOR_SYMBOL 6.0F
+#define UNSEEN 6.0F /* more than the least of those that a group has, for one that it has not */
+
 enum {
     ROUNDS = 4,
     SAMPLED = 2, /* one tile of so many counts in all rounds but the last */
     CHUNK = 512, /* tiles that a thread takes at a time */
-    LOGS = 256,
+    TURN = 80, /* what it costs that a tile is in another group than the one before, in 1/8 of a bit */
 };
 
 bool tab_traits_are_empty(const tab_traits *t) {
@@ -145,45 +151,22 @@ uint32_t tab_groups_sort(tab_pool *pool, const tab_traits *traits, uint32_t tile
     return (s.groups > 0U) ? s.groups : 1U;
 }
 
-/* Logarithms of numbers from 1 to 2, by 1/256. */
-typedef struct logs {
-    float of[LOGS];
-} logs;
-
-/* n * log2(n), nearly */
-static inline float weigh(const logs *l, uint32_t n) {
-    const uint32_t top = 31U - (uint32_t)__builtin_clz(n);
-    const uint32_t mantissa = (top > 8U) ? n >> (top - 8U) : n << (8U - top);
-    return (float)n * ((float)top + l->of[mantissa - LOGS]);
-}
-
 /* Bits for the symbols of one or two counts together, and roughly for the code itself. */
-static float bits_of(const logs *l, const uint32_t *a, const uint32_t *b, uint32_t symbols) {
-    uint32_t total = 0;
-    uint32_t used = 0;
-    float sum = 0;
-    for (uint32_t s = 0; s < symbols; ++s) {
-        const uint32_t n = a[s] + ((b != NULL) ? b[s] : 0U);
-        if (n != 0U) {
-            total += n;
-            used += 1U;
-            sum += weigh(l, n);
-        }
-    }
-    return (used < 2U) ? 12.0F : weigh(l, total) - sum + 30.0F + 3.5F * (float)used;
+static float bits_of(const uint32_t *a, const uint32_t *b, uint32_t symbols) {
+    const tab_weights w = tab_weigh(a, b, symbols);
+    return (w.used < 2U) ? ONE_KIND : tab_bits_for(w) + FOR_CODE + FOR_SYMBOL * (float)w.used;
 }
 
-static float bits_of_counts(const logs *l, const tab_counts *a, const tab_counts *b, uint32_t greens) {
+static float bits_of_counts(const tab_counts *a, const tab_counts *b, uint32_t greens) {
     const bool both = b != NULL;
-    return bits_of(l, a->green, both ? b->green : NULL, greens) + bits_of(l, a->red, both ? b->red : NULL, 256) +
-           bits_of(l, a->blue, both ? b->blue : NULL, 256) + bits_of(l, a->alpha, both ? b->alpha : NULL, 256) +
-           bits_of(l, a->distance, both ? b->distance : NULL, TAB_DISTANCE_SYMBOLS);
+    return bits_of(a->green, both ? b->green : NULL, (greens + 7U) & ~7U) + bits_of(a->red, both ? b->red : NULL, 256) +
+           bits_of(a->blue, both ? b->blue : NULL, 256) + bits_of(a->alpha, both ? b->alpha : NULL, 256) +
+           bits_of(a->distance, both ? b->distance : NULL, TAB_DISTANCE_SYMBOLS);
 }
 
 typedef struct joining {
     const tab_counts *c;
     uint32_t groups, greens;
-    logs logs;
     float own[TAB_MOST_GROUPS];
     float saved[TAB_MOST_GROUPS][TAB_MOST_GROUPS]; /* by joining the first, which is less, and the second */
     bool gone[TAB_MOST_GROUPS];
@@ -191,13 +174,13 @@ typedef struct joining {
 } joining;
 
 static void save(joining *j, uint32_t a, uint32_t b) {
-    j->saved[a][b] = j->own[a] + j->own[b] - bits_of_counts(&j->logs, &j->c[a], &j->c[b], j->greens);
+    j->saved[a][b] = j->own[a] + j->own[b] - bits_of_counts(&j->c[a], &j->c[b], j->greens);
 }
 
 static void own_task(void *context, uint32_t worker, uint32_t index) {
     joining *j = context;
     (void)worker;
-    j->own[index] = bits_of_counts(&j->logs, &j->c[index], NULL, j->greens);
+    j->own[index] = bits_of_counts(&j->c[index], NULL, j->greens);
 }
 
 static void pairs_task(void *context, uint32_t worker, uint32_t index) {
@@ -233,9 +216,6 @@ void tab_counts_add(tab_counts *to, const tab_counts *from, uint32_t greens) {
 uint32_t tab_groups_join(tab_pool *pool, tab_counts *c, uint32_t groups, uint32_t greens, uint8_t *renamed) {
     joining j = {.c = c, .groups = groups, .greens = greens};
     uint32_t into[TAB_MOST_GROUPS];
-    for (uint32_t i = 0; i < LOGS; ++i) {
-        j.logs.of[i] = tab_log2(1.0F + (float)i / (float)LOGS);
-    }
     for (uint32_t g = 0; g < groups; ++g) {
         into[g] = g;
     }
@@ -280,4 +260,56 @@ uint32_t tab_groups_join(tab_pool *pool, tab_counts *c, uint32_t groups, uint32_
         renamed[g] = name[into[g]];
     }
     return left;
+}
+
+static void price_code(const uint32_t *n, uint32_t symbols, uint32_t group, uint8_t (*prices)[TAB_PRICED_GROUPS]) {
+    uint32_t total = 0;
+    for (uint32_t s = 0; s < symbols; ++s) {
+        total += n[s];
+    }
+    const float all = tab_log2((float)total + 1.0F);
+    for (uint32_t s = 0; s < symbols; ++s) {
+        const float bits = (n[s] != 0U) ? all - tab_log2((float)n[s]) : all + UNSEEN;
+        prices[s][group] = (uint8_t)((bits > 31.0F) ? 255.0F : (bits < 0.0F) ? 0.0F : 8.0F * bits + 0.5F);
+    }
+}
+
+void tab_groups_price(const tab_counts *c, uint32_t groups, uint32_t greens, tab_group_prices *prices) {
+    for (uint32_t g = 0; g < groups; ++g) {
+        price_code(c[g].green, greens, g, prices->of);
+        price_code(c[g].red, 256, g, prices->of + TAB_FIRST_RED);
+        price_code(c[g].blue, 256, g, prices->of + TAB_FIRST_BLUE);
+        price_code(c[g].alpha, 256, g, prices->of + TAB_FIRST_ALPHA);
+        price_code(c[g].distance, TAB_DISTANCE_SYMBOLS, g, prices->of + TAB_FIRST_DISTANCE);
+    }
+}
+
+bool tab_groups_assign(const uint32_t (*costs)[TAB_PRICED_GROUPS], uint32_t tiles, uint32_t groups, uint8_t *group) {
+    uint8_t (*from)[TAB_PRICED_GROUPS] = malloc(tiles * sizeof *from);
+    if (from == NULL) {
+        return false;
+    }
+    uint32_t sum[TAB_PRICED_GROUPS] = {0};
+    for (uint32_t t = 0; t < tiles; ++t) {
+        uint32_t best = 0;
+        for (uint32_t g = 1; g < groups; ++g) {
+            best = (sum[g] < sum[best]) ? g : best;
+        }
+        const uint32_t least = sum[best];
+        for (uint32_t g = 0; g < groups; ++g) {
+            const bool turns = sum[g] - least > TURN;
+            from[t][g] = (uint8_t)(turns ? best : g);
+            sum[g] = (turns ? TURN : sum[g] - least) + costs[t][g];
+        }
+    }
+    uint32_t g = 0;
+    for (uint32_t k = 1; k < groups; ++k) {
+        g = (sum[k] < sum[g]) ? k : g;
+    }
+    for (uint32_t t = tiles; t-- > 0U;) {
+        group[t] = (uint8_t)g;
+        g = from[t][g];
+    }
+    free(from);
+    return true;
 }

@@ -4,18 +4,14 @@
 #include "codes_out.h"
 #include "find.h"
 
-/* Pixels as they are coded: alpha at the top, then red, green and blue. */
-typedef struct tab_image {
-    tab_search search;
-    uint32_t height;
-    /* By what a pixel is replaced when it is written, or null. Copies are found among those in search all the same. */
-    uint32_t (*replace)(const void *context, uint32_t pixel);
-    const void *context;
-    bool has_cache; /* recent colours are kept, and written by their place */
-} tab_image;
+/* Writes how the pixels in a search are coded, their codes, and them. False without memory. */
+bool tab_write_picture(tab_pool *pool, tab_out *o, const tab_search *search);
 
-/* Writes how the picture itself is coded, its codes and its pixels. False without memory. */
-bool tab_write_picture(tab_pool *pool, tab_out *o, const tab_image *image);
+/*
+ * Finds out how large the pixels in a search, which are so many times fewer than those that this is for, would be in
+ * each of the ways to look at them. False without memory.
+ */
+bool tab_learn(const tab_search *search, uint32_t times, tab_look *looks, uint32_t count);
 
 /* Writes one of the small images that say something about the picture, from pixels with four more behind them. */
 bool tab_write_small(tab_out *o, const uint32_t *pixels, uint32_t width, uint32_t height);

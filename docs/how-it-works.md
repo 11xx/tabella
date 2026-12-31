@@ -2,13 +2,14 @@
 
 ## Writing
 
-libwebp tries many ways to code a picture and looks at every pixel in each. This writer decides once, and mostly looks at places where something changes.
+libwebp tries many ways to code a picture and looks at every pixel in each. This writer tries a few ways on a small part of the picture, and mostly looks at places where something changes.
 
 1. **Edges.** One bit for each pixel says whether it equals the one to the left, another whether it equals the one above. On a screen, most do. Later steps jump from edge to edge by counting bits. (`marks.c`)
-2. **Colours.** A picture of up to 256 colours is written by index. The table never has fewer than 17 entries, since readers would have to take pixels apart otherwise. (`write.c`)
-3. **Guesses.** In other pictures, tiles of 32 by 32 pixels in which few pixels equal a neighbour are guessed from their neighbours, as in PNG. The rest stay as they are, so that text still repeats exactly. When fewer than 3% of the tiles want it, none are guessed, because it makes readers go over all pixels twice. (`guess.c`)
-4. **Copies.** They are looked for only where an edge begins, among the last places with the same pixels. A copy grows in both directions and may swallow whole steps before it. (`find.c`)
-5. **Codes.** Tiles are sorted into at most 24 groups by a few counts, and groups are joined while that saves bits. Each group has its own codes. (`groups.c`, `codes_out.c`)
+2. **A sample.** A picture of more than 65,536 pixels is judged by eight parts of 16 rows. They are taken from the quietest to the noisiest places in even steps, so that a photograph in a page of text has its share. (`view.c`)
+3. **Ways.** Pixels can stay as they are, give up what red and blue share with green, become places in a palette, several of which may stand in one pixel, or be guessed from their neighbours. The sample is searched for copies in each way that is possible, and the way with the fewest bits is taken. The search also tells which size of the colour cache is best, and what each symbol costs. (`body_out.c`, `palette.c`, `prices.c`)
+4. **Guesses.** Regions of 32 by 32 pixels in which few pixels equal a neighbour are guessed as in PNG, in one of 13 ways for each tile of 4 to 32 pixels. The rest stay as they are, so that text still repeats exactly. What green says about red and blue in a tile, and red about blue, is taken off as well. (`guess.c`, `cross.c`)
+5. **Copies.** Each place where a copy could begin or end is a node, and the cheapest way from the first pixel to the last one is written. So a copy is only taken when it costs less than the pixels or the cached colours that it stands for. Copies are looked for where an edge begins, among the last places with the same pixels. (`find.c`)
+6. **Codes.** Tiles are sorted into at most 24 groups by a few counts, and groups are joined while that saves bits. Then each tile moves to the group in which its symbols cost least. Each group has its own codes, whose lengths are chosen so that they and the text written with them are small together. (`groups.c`, `codes_out.c`)
 
 Copies are searched in strips of 256 Ki pixels, each of which may look back into the ones before. The strips are the same for any number of threads, and so is the file.
 

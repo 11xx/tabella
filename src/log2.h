@@ -5,20 +5,17 @@
 #include <string.h>
 
 /*
- * The logarithm of a normal number above 0, to about 2e-6. Mathematical libraries differ in the last bits of theirs, and
- * files would then differ too. Sums, products and quotients are the same everywhere.
+ * The logarithm of a normal number above 0, to about 1/9000. Mathematical libraries differ in the last bits of theirs,
+ * and files would then differ too. Sums and products are the same everywhere, also in vectors (weigh.c).
  */
-static inline float tab_log2(float v) {
+static inline float tab_log2(float f) {
     uint32_t bits;
-    memcpy(&bits, &v, sizeof bits);
-    const int32_t whole = (int32_t)(bits >> 23U) - 127;
-    bits = (bits & 0x007FFFFFU) | 127U << 23U;
-    float part; /* from 1 to 2 */
-    memcpy(&part, &bits, sizeof part);
-    const float t = (part - 1.0F) / (part + 1.0F);
-    const float s = t * t;
-    const float series = 1.0F + s * (0.33333333F + s * (0.2F + s * (0.14285714F + s * 0.11111111F)));
-    return (float)whole + 2.88539008F * t * series;
+    memcpy(&bits, &f, 4);
+    const float whole = (float)((int32_t)(bits >> 23U) - 127);
+    bits = (bits & 0x7FFFFFU) | 0x3F800000U;
+    memcpy(&f, &bits, 4);
+    const float x = f - 1.0F;
+    return whole + (x + x * (1.0F - x) * (0.43872F + x * (0.08212F * x - 0.23904F)));
 }
 
 #endif

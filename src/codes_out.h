@@ -6,7 +6,7 @@
 #include "prefix_code.h"
 
 enum {
-    TAB_CACHE_BITS = 10, /* of the colour cache, where there is one */
+    TAB_CACHE_BITS = 10, /* the most of the colour cache */
     TAB_GREENS = TAB_FIRST_CACHED + (1 << TAB_CACHE_BITS),
 };
 

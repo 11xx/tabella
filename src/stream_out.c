@@ -4,60 +4,46 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "cpu.h"
 #include "groups.h"
 
 enum {
     STRIP = 1 << 18, /* pixels that a thread takes at a time, about */
-    MOST_TILES = 12000,
-    LEAST_TILE_BITS = 4,
+    LEAST_TILES = 3000, /* or tiles are as small as they can be */
+    LEAST_GROUPED = 4096, /* pixels, or all share their codes */
+    LEAST_TILE_BITS = 3,
     MOST_TILE_BITS = 7, /* so that a tile's traits count to no more than 16 bits hold */
     CACHED = 1 << TAB_CACHE_BITS,
 };
 
-#define IN_CACHE UINT32_MAX
-
-/* A symbol of the stream. */
-typedef struct token {
-    uint32_t value; /* a pixel, a place in the cache, or the code of a distance */
-    uint32_t length; /* 0 for a pixel, IN_CACHE, or the length of a copy */
-} token;
-
 typedef struct strip {
     uint32_t from, to;
-    token *tokens;
+    tab_token *tokens;
     uint32_t count;
     uint8_t *bytes;
     uint64_t bits;
-    /* For each place in the cache the last colour of this strip, where there is one. Only for several threads. */
-    uint32_t *colours;
-    bool *has_colour;
 } strip;
 
 typedef struct worker_state {
     tab_memory memory;
-    tab_steps steps;
-    uint32_t cache[CACHED];
-    uint32_t cached_to; /* the cache is that of the pixels before */
     tab_counts *counts; /* for each group */
 } worker_state;
 
 typedef struct writing {
-    const tab_image *image;
     const tab_search *s;
     strip *strips;
     uint32_t strip_count;
+    tab_trace *traces; /* of each strip but the last, when there are several threads */
     worker_state *workers;
     uint32_t worker_count;
     uint32_t tile_bits, across, tiles;
     tab_traits *traits;
     uint8_t *group; /* of each tile, or null for one group */
     const tab_codes *codes;
+    const tab_group_prices *prices;
+    uint32_t (*costs)[TAB_PRICED_GROUPS]; /* of each tile in every group */
     _Atomic bool has_failed;
 } writing;
-
-static inline uint32_t place_of(uint32_t pixel) {
-    return pixel * 0x1e35a7bdU >> (32 - TAB_CACHE_BITS);
-}
 
 /* Where in the picture a token begins. */
 typedef struct place {
@@ -84,104 +70,32 @@ static inline void move(const writing *w, place *p, uint32_t pixels) {
     }
 }
 
-static inline uint32_t pixels_of(token t) {
-    return (t.length == 0U || t.length == IN_CACHE) ? 1U : t.length;
-}
-
-/* Finds out which colours a strip leaves in the cache, so that the next ones need not wait for it. */
-static void colours_task(void *context, uint32_t worker, uint32_t index) {
+static void trace_task(void *context, uint32_t worker, uint32_t index) {
     const writing *w = context;
     (void)worker;
-    strip *s = &w->strips[index];
-    for (uint32_t i = s->from; i < s->to;) {
-        const uint32_t pixel = w->s->pixels[i];
-        const uint32_t slot = place_of(pixel);
-        s->colours[slot] = pixel;
-        s->has_colour[slot] = true;
-        i += 1U;
-        i += (i < s->to) ? tab_run_from(w->s->marks.left, i) : 0U;
+    tab_trace_pixels(w->s, w->traces[index], w->strips[index].from, w->strips[index].to);
+}
+
+/* How a tile's colours are told apart: by 16 even steps, or by how far they are from 0, with 0 a class of its own. */
+typedef struct classes {
+    uint8_t even[256], near[256];
+} classes;
+
+static void fill_classes(classes *c) {
+    for (uint32_t v = 0; v < 256U; ++v) {
+        const uint32_t far = (v < 128U) ? v : 256U - v;
+        const uint32_t bits = (far != 0U) ? 32U - (uint32_t)__builtin_clz(far) : 0U;
+        c->even[v] = (uint8_t)(v / 16U);
+        c->near[v] = (uint8_t)((v < 128U) ? bits : 16U - bits); /* 0 to 7 from 0 up, 8 to 15 down from it */
     }
 }
 
-/* Makes the cache what it is before a strip. */
-static void ready_cache(const writing *w, worker_state *state, uint32_t index) {
-    if (state->cached_to == w->strips[index].from) {
-        return;
-    }
-    memset(state->cache, 0, sizeof state->cache);
-    bool known[CACHED] = {false};
-    uint32_t left = CACHED;
-    for (uint32_t s = index; s-- > 0U && left > 0U;) {
-        for (uint32_t slot = 0; slot < CACHED; ++slot) {
-            if (!known[slot] && w->strips[s].has_colour[slot]) {
-                known[slot] = true;
-                state->cache[slot] = w->strips[s].colours[slot];
-                left -= 1U;
-            }
-        }
-    }
-}
-
-static uint32_t list_cached(const writing *w, worker_state *state, const strip *s, token *out) {
-    const uint32_t *pixels = w->s->pixels;
-    uint32_t *cache = state->cache;
-    uint32_t count = 0;
-    uint32_t i = s->from;
-    for (uint32_t n = 0; n < state->steps.count; ++n) {
-        const tab_step step = state->steps.at[n];
-        for (const uint32_t end = i + step.literals; i < end; ++i) {
-            const uint32_t slot = place_of(pixels[i]);
-            const bool is_there = cache[slot] == pixels[i];
-            cache[slot] = pixels[i];
-            out[count++] = is_there ? (token){slot, IN_CACHE} : (token){pixels[i], 0};
-        }
-        if (step.length == 0U) {
-            continue;
-        }
-        out[count++] = (token){tab_distance_code(step.distance, w->s->width), step.length};
-        const uint32_t end = i + step.length;
-        i = (step.distance < step.length) ? end - step.distance : i; /* what comes before is the same again */
-        while (i < end) {
-            cache[place_of(pixels[i])] = pixels[i];
-            i += 1U;
-            i += (i < end) ? tab_run_from(w->s->marks.left, i) : 0U;
-        }
-        i = end;
-    }
-    return count;
-}
-
-static uint32_t list_plainly(const writing *w, const tab_steps *steps, const strip *s, token *out) {
-    const tab_image *image = w->image;
-    const uint32_t *pixels = w->s->pixels;
-    uint32_t count = 0;
-    uint32_t i = s->from;
-    for (uint32_t n = 0; n < steps->count; ++n) {
-        const tab_step step = steps->at[n];
-        const uint32_t end = i + step.literals;
-        if (image->replace != NULL) {
-            for (; i < end; ++i) {
-                out[count++] = (token){image->replace(image->context, pixels[i]), 0};
-            }
-        } else {
-            for (; i < end; ++i) {
-                out[count++] = (token){pixels[i], 0};
-            }
-        }
-        if (step.length != 0U) {
-            out[count++] = (token){tab_distance_code(step.distance, w->s->width), step.length};
-            i += step.length;
-        }
-    }
-    return count;
-}
-
-static inline void count_traits(uint16_t *n, token t) {
+static inline void count_traits(uint16_t *n, tab_token t, const uint8_t *green, const uint8_t *others) {
     if (t.length == 0U) {
-        n[t.value >> 12U & 15U] += 1U;
-        n[16U + (t.value >> 20U & 15U)] += 1U;
-        n[32U + (t.value >> 4U & 15U)] += 1U;
-    } else if (t.length == IN_CACHE) {
+        n[green[t.value >> 8U & 255U]] += 1U;
+        n[16U + others[t.value >> 16U & 255U]] += 1U;
+        n[32U + others[t.value & 255U]] += 1U;
+    } else if (t.length == TAB_IN_CACHE) {
         n[48] += 1U;
     } else {
         const uint32_t symbol = tab_prefix_of(t.length).symbol;
@@ -198,41 +112,37 @@ static void find_task(void *context, uint32_t worker, uint32_t index) {
     if (atomic_load_explicit(&w->has_failed, memory_order_relaxed)) {
         return; /* a strip may need what the one before it left */
     }
-    if (state->steps.at == NULL) {
-        state->steps.at = malloc(((size_t)w->strips[0].to + 1U) * sizeof *state->steps.at);
-        state->memory.recent = calloc(TAB_RECENT, sizeof *state->memory.recent);
-    }
+    const bool is_open = state->memory.recent != NULL || tab_memory_open(&state->memory, w->s->size);
     s->tokens = malloc(((size_t)size + 1U) * sizeof *s->tokens);
-    if (state->steps.at == NULL || state->memory.recent == NULL || s->tokens == NULL) {
+    if (!is_open || s->tokens == NULL) {
         atomic_store_explicit(&w->has_failed, true, memory_order_relaxed);
         return;
     }
-    tab_find(w->s, &state->memory, s->from, s->to, &state->steps);
-    if (w->image->has_cache) {
-        ready_cache(w, state, index);
-        s->count = list_cached(w, state, s, s->tokens);
-        state->cached_to = s->to;
-    } else {
-        s->count = list_plainly(w, &state->steps, s, s->tokens);
+    if (state->memory.end != s->from) {
+        tab_memory_join(w->s, &state->memory, w->traces, index, s->from);
     }
-    token *less = realloc(s->tokens, ((size_t)s->count + 1U) * sizeof *less);
+    s->count = tab_find(w->s, &state->memory, s->from, s->to, s->tokens);
+    tab_token *less = realloc(s->tokens, ((size_t)s->count + 1U) * sizeof *less);
     s->tokens = (less != NULL) ? less : s->tokens;
     if (w->traits != NULL) {
         place p = place_at(w, s->from);
+        classes c;
+        fill_classes(&c);
+        const uint8_t *green = w->s->is_guessed ? c.near : c.even;
         for (uint32_t t = 0; t < s->count; ++t) {
-            count_traits(w->traits[tile_of(w, p)].of, s->tokens[t]);
-            move(w, &p, pixels_of(s->tokens[t]));
+            count_traits(w->traits[tile_of(w, p)].of, s->tokens[t], green, c.near);
+            move(w, &p, tab_pixels_of(s->tokens[t]));
         }
     }
 }
 
-static inline void count_token(tab_counts *c, token t) {
+static inline void count_token(tab_counts *c, tab_token t) {
     if (t.length == 0U) {
         c->green[t.value >> 8U & 255U] += 1U;
         c->red[t.value >> 16U & 255U] += 1U;
         c->blue[t.value & 255U] += 1U;
         c->alpha[t.value >> 24U] += 1U;
-    } else if (t.length == IN_CACHE) {
+    } else if (t.length == TAB_IN_CACHE) {
         c->green[TAB_FIRST_CACHED + t.value] += 1U;
     } else {
         c->green[TAB_FIRST_LENGTH + tab_prefix_of(t.length).symbol] += 1U;
@@ -253,11 +163,56 @@ static void count_task(void *context, uint32_t worker, uint32_t index) {
     place p = place_at(w, s->from);
     for (uint32_t t = 0; t < s->count; ++t) {
         count_token(&c[w->group[tile_of(w, p)]], s->tokens[t]);
-        move(w, &p, pixels_of(s->tokens[t]));
+        move(w, &p, tab_pixels_of(s->tokens[t]));
     }
 }
 
-static inline void write_token(tab_bits *b, const tab_codes *k, token t) {
+static inline void add_prices(uint32_t *sum, const uint8_t *prices) {
+    for (uint32_t g = 0; g < TAB_PRICED_GROUPS; ++g) {
+        sum[g] += prices[g];
+    }
+}
+
+static inline __attribute__((always_inline)) void price_strip(writing *w, const strip *s) {
+    const uint8_t (*prices)[TAB_PRICED_GROUPS] = w->prices->of;
+    place p = place_at(w, s->from);
+    for (uint32_t t = 0; t < s->count; ++t) {
+        const tab_token k = s->tokens[t];
+        uint32_t *sum = w->costs[tile_of(w, p)];
+        if (k.length == 0U) {
+            add_prices(sum, prices[k.value >> 8U & 255U]);
+            add_prices(sum, prices[TAB_FIRST_RED + (k.value >> 16U & 255U)]);
+            add_prices(sum, prices[TAB_FIRST_BLUE + (k.value & 255U)]);
+            add_prices(sum, prices[TAB_FIRST_ALPHA + (k.value >> 24U)]);
+        } else if (k.length == TAB_IN_CACHE) {
+            add_prices(sum, prices[TAB_FIRST_CACHED + k.value]);
+        } else {
+            add_prices(sum, prices[TAB_FIRST_LENGTH + tab_prefix_of(k.length).symbol]);
+            add_prices(sum, prices[TAB_FIRST_DISTANCE + tab_prefix_of(k.value).symbol]);
+        }
+        move(w, &p, tab_pixels_of(k));
+    }
+}
+
+#if TAB_X86
+static TAB_AVX2 void price_strip_quickly(writing *w, const strip *s) {
+    price_strip(w, s);
+}
+#endif
+
+static void price_task(void *context, uint32_t worker, uint32_t index) {
+    writing *w = context;
+    (void)worker;
+#if TAB_X86
+    if (tab_cpu_has_avx2()) {
+        price_strip_quickly(w, &w->strips[index]);
+        return;
+    }
+#endif
+    price_strip(w, &w->strips[index]);
+}
+
+static inline void write_token(tab_bits *b, const tab_codes *k, tab_token t) {
     if (t.length == 0U) {
         const tab_prefix_code g = k->green[t.value >> 8U & 255U];
         const tab_prefix_code r = k->red[t.value >> 16U & 255U];
@@ -268,7 +223,7 @@ static inline void write_token(tab_bits *b, const tab_codes *k, token t) {
         if (a.len != 0U) {
             tab_bits_put(b, a.bits, a.len);
         }
-    } else if (t.length == IN_CACHE) {
+    } else if (t.length == TAB_IN_CACHE) {
         const tab_prefix_code g = k->green[TAB_FIRST_CACHED + t.value];
         tab_bits_put(b, g.bits, g.len);
     } else {
@@ -300,7 +255,7 @@ static void write_task(void *context, uint32_t worker, uint32_t index) {
         place p = place_at(w, s->from);
         for (uint32_t t = 0; t < s->count; ++t) {
             write_token(&b, &w->codes[w->group[tile_of(w, p)]], s->tokens[t]);
-            move(w, &p, pixels_of(s->tokens[t]));
+            move(w, &p, tab_pixels_of(s->tokens[t]));
         }
     }
     s->bits = (uint64_t)(b.next - s->bytes) * 8U + b.count;
@@ -309,11 +264,32 @@ static void write_task(void *context, uint32_t worker, uint32_t index) {
     s->tokens = NULL;
 }
 
+/* Finds out what each strip leaves behind, so that the next ones need not wait for it. */
+static bool trace_strips(writing *w, tab_pool *pool) {
+    const uint32_t count = w->strip_count - 1U;
+    const size_t slots = (size_t)2 << tab_slot_bits(w->s->size);
+    w->traces = calloc(count, sizeof *w->traces);
+    if (w->traces == NULL) {
+        return false;
+    }
+    w->traces[0].recent = calloc(count * slots, sizeof *w->traces[0].recent);
+    w->traces[0].last = calloc((size_t)count * CACHED, sizeof *w->traces[0].last);
+    if (w->traces[0].recent == NULL || w->traces[0].last == NULL) {
+        return false;
+    }
+    for (uint32_t t = 1; t < count; ++t) {
+        w->traces[t].recent = w->traces[0].recent + t * slots;
+        w->traces[t].last = w->traces[0].last + (size_t)t * CACHED;
+    }
+    tab_pool_run(pool, count, trace_task, w);
+    return true;
+}
+
 static bool open_strips(writing *w, tab_pool *pool) {
     const uint32_t width = w->s->width;
     const uint32_t side = 1U << w->tile_bits;
     const uint32_t rows = (STRIP / width / side + 1U) * side;
-    w->strip_count = (w->image->height + rows - 1U) / rows;
+    w->strip_count = ((w->s->size / w->s->width) + rows - 1U) / rows;
     w->worker_count = tab_pool_threads(pool);
     w->strips = calloc(w->strip_count, sizeof *w->strips);
     w->workers = calloc(w->worker_count, sizeof *w->workers);
@@ -322,23 +298,9 @@ static bool open_strips(writing *w, tab_pool *pool) {
     }
     for (uint32_t s = 0; s < w->strip_count; ++s) {
         w->strips[s].from = s * rows * width;
-        w->strips[s].to = (w->image->height - s * rows < rows) ? w->s->size : (s + 1U) * rows * width;
+        w->strips[s].to = ((w->s->size / w->s->width) - s * rows < rows) ? w->s->size : (s + 1U) * rows * width;
     }
-    if (w->image->has_cache && w->worker_count > 1U && w->strip_count > 1U) {
-        uint32_t *colours = malloc((size_t)w->strip_count * CACHED * sizeof *colours);
-        bool *has_colour = calloc((size_t)w->strip_count * CACHED, sizeof *has_colour);
-        w->strips[0].colours = colours;
-        w->strips[0].has_colour = has_colour;
-        if (colours == NULL || has_colour == NULL) {
-            return false;
-        }
-        for (uint32_t s = 1; s < w->strip_count; ++s) {
-            w->strips[s].colours = colours + (size_t)s * CACHED;
-            w->strips[s].has_colour = has_colour + (size_t)s * CACHED;
-        }
-        tab_pool_run(pool, w->strip_count, colours_task, w);
-    }
-    return true;
+    return w->worker_count == 1U || w->strip_count == 1U || trace_strips(w, pool);
 }
 
 static void close_strips(writing *w) {
@@ -346,13 +308,13 @@ static void close_strips(writing *w) {
         free(w->strips[s].tokens);
         free(w->strips[s].bytes);
     }
-    if (w->strips != NULL && w->strip_count > 0U) {
-        free(w->strips[0].colours);
-        free(w->strips[0].has_colour);
+    if (w->traces != NULL) {
+        free(w->traces[0].recent);
+        free(w->traces[0].last);
+        free(w->traces);
     }
     for (uint32_t i = 0; w->workers != NULL && i < w->worker_count; ++i) {
-        free(w->workers[i].memory.recent);
-        free(w->workers[i].steps.at);
+        tab_memory_close(&w->workers[i].memory);
         free(w->workers[i].counts);
     }
     free(w->strips);
@@ -394,16 +356,50 @@ static bool write_groups(tab_out *o, const writing *w, uint32_t down) {
     return is_fine;
 }
 
+typedef struct coding {
+    const tab_counts *counts;
+    uint32_t greens;
+    tab_codes *codes;
+    tab_out *outs; /* for each group */
+} coding;
+
+static void codes_task(void *context, uint32_t worker, uint32_t index) {
+    const coding *c = context;
+    (void)worker;
+    tab_codes_write(&c->outs[index], &c->counts[index], c->greens, &c->codes[index]);
+}
+
+/* Writes the codes of all groups. Null without memory. */
+static tab_codes *write_codes(const writing *w, tab_pool *pool, tab_out *o, uint32_t groups, uint32_t greens) {
+    coding c = {
+        .counts = w->workers[0].counts,
+        .greens = greens,
+        .codes = malloc(groups * sizeof *c.codes),
+        .outs = calloc(groups, sizeof *c.outs),
+    };
+    bool is_fine = c.codes != NULL && c.outs != NULL;
+    if (is_fine) {
+        tab_pool_run(pool, groups, codes_task, &c);
+        for (uint32_t g = 0; g < groups; ++g) {
+            const tab_out *part = &c.outs[g];
+            is_fine = is_fine && !part->has_failed;
+            if (is_fine) {
+                tab_out_append(o, part->start, (uint64_t)(part->bits.next - part->start) * 8U + part->bits.count);
+            }
+            free(part->start);
+        }
+    }
+    free(c.outs);
+    if (!is_fine || o->has_failed) {
+        free(c.codes);
+        return NULL;
+    }
+    return c.codes;
+}
+
 static bool write_strips(writing *w, tab_pool *pool, tab_out *o, uint32_t groups, uint32_t greens) {
-    tab_codes *codes = malloc(groups * sizeof *codes);
+    tab_codes *codes = write_codes(w, pool, o, groups, greens);
     if (codes == NULL) {
-        return false;
-    }
-    for (uint32_t g = 0; g < groups; ++g) {
-        tab_codes_write(o, &w->workers[0].counts[g], greens, &codes[g]);
-    }
-    if (o->has_failed) {
-        free(codes);
         return false;
     }
     w->codes = codes;
@@ -422,9 +418,34 @@ static bool write_strips(writing *w, tab_pool *pool, tab_out *o, uint32_t groups
     return !o->has_failed;
 }
 
+static bool sort_again(writing *w, tab_pool *pool, uint32_t groups, uint32_t greens, uint8_t *group) {
+    tab_group_prices *prices = calloc(1, sizeof *prices);
+    w->costs = calloc(w->tiles, sizeof *w->costs);
+    bool is_fine = prices != NULL && w->costs != NULL;
+    if (is_fine) {
+        tab_groups_price(w->workers[0].counts, groups, greens, prices);
+        w->prices = prices;
+        tab_pool_run(pool, w->strip_count, price_task, w);
+        is_fine = tab_groups_assign((const uint32_t (*)[TAB_PRICED_GROUPS])w->costs, w->tiles, groups, group);
+        for (uint32_t i = 0; i < w->worker_count; ++i) {
+            free(w->workers[i].counts);
+            w->workers[i].counts = NULL;
+        }
+        is_fine = is_fine && count_all(w, pool, groups, greens);
+    }
+    free(prices);
+    free(w->costs);
+    return is_fine;
+}
+
+/* One set of codes for all. */
+static bool write_ungrouped(writing *w, tab_pool *pool, tab_out *o, uint32_t greens) {
+    return count_all(w, pool, 1, greens) && write_strips(w, pool, o, 1, greens);
+}
+
 /* Codes that suit different parts of the picture, or one set of them. */
 static bool write_grouped(writing *w, tab_pool *pool, tab_out *o, uint32_t greens) {
-    const uint32_t down = (w->image->height + (1U << w->tile_bits) - 1U) >> w->tile_bits;
+    const uint32_t down = ((w->s->size / w->s->width) + (1U << w->tile_bits) - 1U) >> w->tile_bits;
     uint8_t *group = calloc(w->tiles, sizeof *group);
     if (group == NULL) {
         return false;
@@ -439,6 +460,16 @@ static bool write_grouped(writing *w, tab_pool *pool, tab_out *o, uint32_t green
             group[t] = (t != 0U && tab_traits_are_empty(&w->traits[t])) ? group[t - 1U] : renamed[group[t]];
         }
         w->group = (groups > 1U) ? group : NULL;
+        if (groups > 1U) {
+            is_fine = sort_again(w, pool, groups, greens, group);
+            if (is_fine) {
+                groups = tab_groups_join(pool, w->workers[0].counts, groups, greens, renamed);
+            }
+            for (uint32_t t = 0; t < w->tiles && is_fine; ++t) {
+                group[t] = renamed[group[t]];
+            }
+            w->group = (groups > 1U) ? group : NULL;
+        }
     }
     if (is_fine && groups > 1U) {
         is_fine = write_groups(o, w, down);
@@ -450,24 +481,48 @@ static bool write_grouped(writing *w, tab_pool *pool, tab_out *o, uint32_t green
     return is_fine;
 }
 
-bool tab_write_picture(tab_pool *pool, tab_out *o, const tab_image *image) {
-    writing w = {.image = image, .s = &image->search, .tile_bits = LEAST_TILE_BITS};
-    while (w.tile_bits < MOST_TILE_BITS && image->search.size >> (2U * w.tile_bits) > MOST_TILES) {
-        w.tile_bits += 1U;
+bool tab_write_picture(tab_pool *pool, tab_out *o, const tab_search *search) {
+    writing w = {.s = search, .tile_bits = MOST_TILE_BITS};
+    while (w.tile_bits > LEAST_TILE_BITS && search->size >> (2U * w.tile_bits) < LEAST_TILES) {
+        w.tile_bits -= 1U;
     }
     const uint32_t side = 1U << w.tile_bits;
-    w.across = (image->search.width + side - 1U) >> w.tile_bits;
-    w.tiles = w.across * ((image->height + side - 1U) >> w.tile_bits);
-    const uint32_t greens = image->has_cache ? TAB_GREENS : TAB_FIRST_CACHED;
-    w.traits = calloc(w.tiles, sizeof *w.traits);
-    bool is_fine = w.traits != NULL && tab_out_reserve(o, 16) && open_strips(&w, pool);
+    w.across = (search->width + side - 1U) >> w.tile_bits;
+    w.tiles = w.across * ((search->size / search->width + side - 1U) >> w.tile_bits);
+    const bool is_tiny = search->size < LEAST_GROUPED;
+    w.traits = is_tiny ? NULL : calloc(w.tiles, sizeof *w.traits);
+    bool is_fine = (is_tiny || w.traits != NULL) && tab_out_reserve(o, 16) && open_strips(&w, pool);
     if (is_fine) {
-        tab_bits_put(&o->bits, image->has_cache ? 1U | (uint32_t)TAB_CACHE_BITS << 1U : 0U, image->has_cache ? 5 : 1);
+        const uint32_t bits = search->cache_bits;
+        const uint32_t greens = TAB_FIRST_CACHED + ((bits != 0U) ? 1U << bits : 0U);
+        tab_bits_put(&o->bits, (bits != 0U) ? 1U | bits << 1U : 0U, (bits != 0U) ? 5 : 1);
         tab_pool_run(pool, w.strip_count, find_task, &w);
-        is_fine = !atomic_load(&w.has_failed) && write_grouped(&w, pool, o, greens);
+        is_fine = !atomic_load(&w.has_failed);
+        if (is_tiny && is_fine) {
+            tab_bits_put(&o->bits, 0, 1);
+            is_fine = write_ungrouped(&w, pool, o, greens);
+        } else if (is_fine) {
+            is_fine = write_grouped(&w, pool, o, greens);
+        }
     }
     close_strips(&w);
     free(w.traits);
+    return is_fine;
+}
+
+bool tab_learn(const tab_search *search, uint32_t times, tab_look *looks, uint32_t count) {
+    tab_memory memory = {0};
+    tab_token *tokens = malloc(((size_t)search->size + 1U) * sizeof *tokens);
+    bool is_fine = tokens != NULL && tab_memory_open(&memory, search->size);
+    if (is_fine) {
+        const uint32_t found = tab_find(search, &memory, 0, search->size, tokens);
+        for (uint32_t k = 0; k < count; ++k) {
+            is_fine =
+                is_fine && tab_look_learn(&looks[k], search->pixels, search->size, search->marks, tokens, found, times);
+        }
+    }
+    tab_memory_close(&memory);
+    free(tokens);
     return is_fine;
 }
 
@@ -477,26 +532,23 @@ bool tab_write_small(tab_out *o, const uint32_t *pixels, uint32_t width, uint32_
     uint64_t *marks = malloc((size_t)words * 2U * sizeof *marks);
     bool is_fine = pool != NULL && marks != NULL && tab_out_reserve(o, 8);
     if (is_fine) {
-        const tab_image image = {
-            .search =
-                {
-                    .pixels = pixels,
-                    .size = width * height,
-                    .width = width,
-                    .marks = {.left = marks, .above = marks + words},
-                    .literal_bits = 3,
-                    .key_pixels = 4,
-                },
-            .height = height,
+        tab_prices prices;
+        tab_prices_guess(&prices, 4, 4, 4, 4);
+        const tab_search search = {
+            .pixels = pixels,
+            .size = width * height,
+            .width = width,
+            .marks = {.left = marks, .above = marks + words},
+            .key_pixels = 4,
+            .prices = &prices,
         };
-        tab_mark(pool, pixels, width, height, image.search.marks);
-        writing w = {.image = &image, .s = &image.search, .tile_bits = LEAST_TILE_BITS};
+        tab_mark(pool, pixels, width, height, search.marks);
+        writing w = {.s = &search, .tile_bits = LEAST_TILE_BITS};
         is_fine = open_strips(&w, pool);
         if (is_fine) {
             tab_bits_put(&o->bits, 0, 1);
             tab_pool_run(pool, w.strip_count, find_task, &w);
-            is_fine = !atomic_load(&w.has_failed) && count_all(&w, pool, 1, TAB_FIRST_CACHED) &&
-                      write_strips(&w, pool, o, 1, TAB_FIRST_CACHED);
+            is_fine = !atomic_load(&w.has_failed) && write_ungrouped(&w, pool, o, TAB_FIRST_CACHED);
         }
         close_strips(&w);
     }

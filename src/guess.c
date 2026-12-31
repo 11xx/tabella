@@ -11,34 +11,57 @@
 #endif
 
 enum {
-    WAYS = 14,
+    MODES = 14,
     STRIP = 1 << 20, /* pixels among which repeats are looked for, about */
     SLOT_BITS = 14,
     KEYED = 4, /* pixels that a key looks at */
-    /* What costs of a tile are weighed with, against 10 for each step that a sample is away from its guess. */
-    NEW_EDGE = 90,
-    OLD_EDGE = 15,
+    REGION_BITS = 5, /* the side of the largest tiles, within which all are guessed or none */
+    REGION = 1 << REGION_BITS,
+    BLOCK_BITS = 2, /* the side of the smallest tiles */
+    BLOCKS = REGION >> BLOCK_BITS,
+    LEVELS = REGION_BITS - BLOCK_BITS + 1,
+    FINE = 1 << 20, /* pixels, up to which small tiles are tried */
+    LARGE_FINEST = 2, /* the finest of LEVELS in larger pictures */
+    TURN = 60, /* what it costs to guess in another way than in the tile before, in 1/8 of a bit */
+    FOR_TILE = 4, /* and for any tile */
+    /* What an edge costs that is not guessed, in 1/8 of a bit. */
+    NEW_EDGE = 72,
+    OLD_EDGE = 12,
+    FIRST = 4, /* ways to guess that are tried anywhere */
+    HOPELESS = 2, /* the others are not when these cost so many times too much */
 };
 
-static const uint8_t tried[] = {1, 2, 5, 7, 10, 11, 12, 13};
-
-/* Edges of a tile that were looked at, and those among them that come again. */
+/* Edges of a region that were looked at, and those among them that come again. */
 typedef struct tally {
     uint32_t edges, repeats;
 } tally;
 
 typedef struct guessing {
     const uint32_t *pixels;
-    uint32_t width, height, across;
+    uint32_t width, height, eagerness;
+    uint32_t across; /* regions */
+    uint32_t step; /* one row of so many is looked at */
+    uint32_t finest; /* the smallest tiles, as a power of two */
     tab_marks marks;
-    uint8_t *modes; /* that are chosen */
-    const uint8_t *chosen;
+    uint8_t *modes[LEVELS]; /* for tiles of each size */
+    uint32_t tiles[LEVELS]; /* in a row */
+    _Atomic uint64_t costs[LEVELS];
     uint32_t strip_rows;
     uint32_t *slots; /* 1 << SLOT_BITS for each thread */
-    tally *tallies; /* for each tile */
-    _Atomic uint32_t guessed;
+    tally *tallies; /* for each region */
+    uint8_t *needs; /* of each region */
+    tab_guesses *guesses;
     uint32_t *out;
 } guessing;
+
+/* What each block of a region costs with one way to guess, in 1/8 of a bit. */
+typedef struct block_costs {
+    uint32_t of[BLOCKS][BLOCKS];
+} block_costs;
+
+/* What a colour costs by how far it is from its guess, below 16 and by 16. */
+static const uint8_t near_cost[16] = {0, 8, 13, 16, 19, 21, 22, 24, 25, 27, 28, 29, 30, 30, 31, 32};
+static const uint8_t far_cost[16] = {0, 36, 42, 46, 49, 51, 53, 54, 56, 56, 56, 56, 56, 56, 56, 56};
 
 static inline uint32_t mean(uint32_t a, uint32_t b) {
     return (a & b) + (((a ^ b) & 0xFEFEFEFEU) >> 1U);
@@ -111,17 +134,20 @@ static inline uint32_t minus(uint32_t a, uint32_t b) {
     return (((a | ~odd) - (b & odd)) & odd) | (((a | odd) - (b & ~odd)) & ~odd);
 }
 
-/* How far a sample is from its guess, in doublings. */
-static uint32_t steps_plainly(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t count) {
-    uint32_t sum = 0;
+/* Without green in red and blue. */
+static inline uint32_t less_green(uint32_t p) {
+    return minus(p, (p >> 8U & 255U) * 0x00010001U);
+}
+
+/* Adds what a row of up to REGION pixels costs to its blocks. */
+static void add_row_plainly(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t count, uint32_t *costs) {
     for (uint32_t x = 0; x < count; ++x) {
-        const uint32_t rest = minus(p[x], guess_plainly(mode, p + x, width));
+        const uint32_t rest = less_green(minus(p[x], guess_plainly(mode, p + x, width)));
         for (uint32_t s = 0; s < 32U; s += 8U) {
             const uint32_t size = (uint32_t)abs((int8_t)(rest >> s & 255U));
-            sum += (size == 0U) ? 0U : (size >= 64U) ? 7U : 32U - (uint32_t)__builtin_clz(size);
+            costs[x >> BLOCK_BITS] += (size < 16U) ? near_cost[size] : far_cost[size >> 4U];
         }
     }
-    return sum;
 }
 
 #if TAB_X86
@@ -198,59 +224,113 @@ static inline TAB_AVX2 __m256i guess_quickly(uint32_t mode, const uint32_t *p, u
     }
 }
 
-/* count is a multiple of 8. */
-static inline TAB_AVX2 uint32_t steps_quickly(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t count) {
-    const __m256i low = _mm256_set1_epi8(15);
-    /* The size of numbers up to 15, and that of 16 times as much where that is not 0. */
-    const __m256i small = _mm256_broadcastsi128_si256(_mm_setr_epi8(0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4));
-    const __m256i large = _mm256_broadcastsi128_si256(_mm_setr_epi8(0, 5, 6, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7));
-    __m256i sum = _mm256_setzero_si256();
-    for (uint32_t x = 0; x < count; x += 8U) {
-        const __m256i rest = _mm256_abs_epi8(_mm256_sub_epi8(load(p + x), guess_quickly(mode, p + x, width)));
-        const __m256i high = _mm256_and_si256(_mm256_srli_epi16(rest, 4), low);
-        const __m256i steps =
-            _mm256_max_epu8(_mm256_shuffle_epi8(small, _mm256_and_si256(rest, low)), _mm256_shuffle_epi8(large, high));
-        sum = _mm256_add_epi64(sum, _mm256_sad_epu8(steps, _mm256_setzero_si256()));
+typedef struct cost_tables {
+    __m256i near, far, greens, low;
+} cost_tables;
+
+/* All bits of the first count pixels of eight. */
+static inline TAB_AVX2 __m256i first_pixels(uint32_t count) {
+    const __m256i places = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+    return _mm256_cmpgt_epi32(_mm256_set1_epi32((int32_t)count), places);
+}
+
+static inline TAB_AVX2 cost_tables cost_tables_all(void) {
+    return (cost_tables){
+        .near = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *)(const void *)near_cost)),
+        .far = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *)(const void *)far_cost)),
+        .greens = _mm256_broadcastsi128_si256(_mm_setr_epi8(1, -1, 1, -1, 5, -1, 5, -1, 9, -1, 9, -1, 13, -1, 13, -1)),
+        .low = _mm256_set1_epi8(15),
+    };
+}
+
+/* What 8 pixels cost, two of them in each quarter. */
+static inline TAB_AVX2 __m256i cost_quickly(uint32_t mode, const uint32_t *p, uint32_t width, cost_tables t,
+                                            __m256i mask) {
+    const __m256i all = _mm256_sub_epi8(load(p), guess_quickly(mode, p, width));
+    const __m256i rest =
+        _mm256_and_si256(_mm256_abs_epi8(_mm256_sub_epi8(all, _mm256_shuffle_epi8(all, t.greens))), mask);
+    const __m256i high = _mm256_and_si256(_mm256_srli_epi16(rest, 4), t.low);
+    const __m256i cost =
+        _mm256_max_epu8(_mm256_shuffle_epi8(t.near, _mm256_and_si256(rest, t.low)), _mm256_shuffle_epi8(t.far, high));
+    return _mm256_sad_epu8(cost, _mm256_setzero_si256());
+}
+
+/* The same as add_row_plainly for some rows of whole regions. */
+static inline __attribute__((always_inline)) TAB_AVX2 void add_rows(uint32_t mode, const uint32_t *p, uint32_t width,
+                                                                    uint32_t from, uint32_t to, uint32_t step,
+                                                                    block_costs *costs) {
+    const cost_tables t = cost_tables_all();
+    const __m256i every = _mm256_set1_epi32(-1);
+    const __m256i order = _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7);
+    for (uint32_t y = from; y < to; y += step) {
+        const uint32_t *row = p + (size_t)y * width;
+        const __m256 a = _mm256_castsi256_ps(cost_quickly(mode, row, width, t, every));
+        const __m256 b = _mm256_castsi256_ps(cost_quickly(mode, row + 8, width, t, every));
+        const __m256 c = _mm256_castsi256_ps(cost_quickly(mode, row + 16, width, t, every));
+        const __m256 d = _mm256_castsi256_ps(cost_quickly(mode, row + 24, width, t, every));
+        const __m256i sums = _mm256_hadd_epi32(_mm256_castps_si256(_mm256_shuffle_ps(a, b, 0x88)),
+                                               _mm256_castps_si256(_mm256_shuffle_ps(c, d, 0x88)));
+        __m256i *at = (__m256i *)(void *)costs->of[y >> BLOCK_BITS];
+        _mm256_storeu_si256(at, _mm256_add_epi32(_mm256_loadu_si256(at), _mm256_permutevar8x32_epi32(sums, order)));
     }
-    const __m128i two = _mm_add_epi64(_mm256_castsi256_si128(sum), _mm256_extracti128_si256(sum, 1));
-    return (uint32_t)(_mm_cvtsi128_si32(two) + _mm_extract_epi32(two, 2));
+}
+
+/* The same for rows of count pixels, which may be fewer than a region has. */
+static inline __attribute__((always_inline)) TAB_AVX2 void add_short_rows(uint32_t mode, const uint32_t *p,
+                                                                          uint32_t width, uint32_t count, uint32_t from,
+                                                                          uint32_t to, uint32_t step,
+                                                                          block_costs *costs) {
+    const cost_tables t = cost_tables_all();
+    for (uint32_t y = from; y < to; y += step) {
+        uint32_t *at = costs->of[y >> BLOCK_BITS];
+        for (uint32_t x = 0; x < count; x += 8U) {
+            const __m256i cost = cost_quickly(mode, p + (size_t)y * width + x, width, t, first_pixels(count - x));
+            const __m128i low = _mm256_castsi256_si128(cost);
+            const __m128i high = _mm256_extracti128_si256(cost, 1);
+            at[x >> BLOCK_BITS] += (uint32_t)(_mm_cvtsi128_si32(low) + _mm_extract_epi32(low, 2));
+            at[(x >> BLOCK_BITS) + 1U] += (uint32_t)(_mm_cvtsi128_si32(high) + _mm_extract_epi32(high, 2));
+        }
+    }
 }
 
 #define EACH(DO) DO(0) DO(1) DO(2) DO(3) DO(4) DO(5) DO(6) DO(7) DO(8) DO(9) DO(10) DO(11) DO(12) DO(13)
 
-#define STEPS_CASE(M)                                                                                                  \
+#define SHORT_CASE(M)                                                                                                  \
     case M:                                                                                                            \
-        return steps_quickly(M, p, width, count);
+        add_short_rows(M, p, width, count, from, to, step, costs);                                                     \
+        break;
+#define COST_CASE(M)                                                                                                   \
+    case M:                                                                                                            \
+        add_rows(M, p, width, from, to, step, costs);                                                                  \
+        break;
 #define ROW_CASE(M)                                                                                                    \
     case M:                                                                                                            \
         for (; x + 8U <= count; x += 8U) {                                                                             \
             const __m256i rest = _mm256_sub_epi8(load(p + x), guess_quickly(M, p + x, width));                         \
             _mm256_storeu_si256((__m256i *)(void *)(out + x), rest);                                                   \
         }                                                                                                              \
+        if (x < count) {                                                                                               \
+            const __m256i rest = _mm256_sub_epi8(load(p + x), guess_quickly(M, p + x, width));                         \
+            _mm256_maskstore_epi32((int *)(void *)(out + x), first_pixels(count - x), rest);                           \
+        }                                                                                                              \
         break;
 
-static TAB_AVX2 uint32_t steps_of_way(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t count) {
-    switch (mode) { EACH(STEPS_CASE) }
-    return 0;
+static TAB_AVX2 void add_rows_quickly(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t from, uint32_t to,
+                                      uint32_t step, block_costs *costs) {
+    switch (mode) { EACH(COST_CASE) }
 }
 
-/* Returns how many pixels it did. */
-static TAB_AVX2 uint32_t row_quickly(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t count, uint32_t *out) {
+static TAB_AVX2 void add_short_rows_quickly(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t count,
+                                            uint32_t from, uint32_t to, uint32_t step, block_costs *costs) {
+    switch (mode) { EACH(SHORT_CASE) }
+}
+
+static TAB_AVX2 void row_quickly(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t count, uint32_t *out) {
     uint32_t x = 0;
     switch (mode) { EACH(ROW_CASE) }
-    return x;
 }
 
 #endif
-
-static uint32_t steps_of(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t count) {
-#if TAB_X86
-    if (tab_cpu_has_avx2()) {
-        return steps_of_way(mode, p, width, count);
-    }
-#endif
-    return steps_plainly(mode, p, width, count);
-}
 
 static inline uint32_t key_of(const uint32_t *p) {
     const uint64_t a = p[0] | (uint64_t)p[1] << 32U;
@@ -268,7 +348,7 @@ static void tally_task(void *context, uint32_t worker, uint32_t index) {
     const uint32_t bottom = (g->height - top < g->strip_rows) ? g->height : top + g->strip_rows;
     const uint32_t size = g->width * g->height;
     for (uint32_t y = top; y < bottom; ++y) {
-        tally *tiles = g->tallies + (size_t)(y >> TAB_GUESS_BITS) * g->across;
+        tally *tiles = g->tallies + (size_t)(y >> REGION_BITS) * g->across;
         const uint32_t row = y * g->width;
         const uint32_t end = (size - row < g->width + KEYED) ? size - KEYED : row + g->width;
         for (uint32_t w = row / 64U; w * 64U < end; ++w) {
@@ -285,15 +365,15 @@ static void tally_task(void *context, uint32_t worker, uint32_t index) {
                 if ((key & 1U) != 0U) {
                     continue;
                 }
-                tally *t = &tiles[(i - row) >> TAB_GUESS_BITS];
+                tally *t = &tiles[(i - row) >> REGION_BITS];
                 t->edges += 1U;
                 uint32_t *slot = &last[key >> (32 - SLOT_BITS)];
                 const uint32_t before = *slot;
                 *slot = i;
                 if (before != 0U && memcmp(g->pixels + before, g->pixels + i, KEYED * sizeof *g->pixels) == 0) {
                     t->repeats += 1U;
-                    tally *other = &g->tallies[(size_t)(before / g->width >> TAB_GUESS_BITS) * g->across +
-                                               (before % g->width >> TAB_GUESS_BITS)];
+                    tally *other = &g->tallies[(size_t)(before / g->width >> REGION_BITS) * g->across +
+                                               (before % g->width >> REGION_BITS)];
                     other->repeats += other->repeats < other->edges;
                 }
             }
@@ -312,141 +392,302 @@ static inline uint32_t marks_at(const guessing *g, uint32_t i, uint32_t count) {
     return (uint32_t)(bits & ((UINT64_C(1) << count) - 1U));
 }
 
-static uint8_t choose(const guessing *g, uint32_t tile_x, uint32_t tile_y) {
-    const uint32_t x = (tile_x != 0U) ? tile_x << TAB_GUESS_BITS : 8U;
-    const uint32_t right = (tile_x + 1U) << TAB_GUESS_BITS;
-    const uint32_t count = ((right < g->width) ? right - x : (g->width > x + 1U) ? g->width - 1U - x : 0U) & ~7U;
-    const uint32_t top = tile_y << TAB_GUESS_BITS;
-    const uint32_t first = (top != 0U) ? top : 1U;
-    const uint32_t bottom = (g->height - top < TAB_GUESS_SIDE) ? g->height : top + TAB_GUESS_SIDE;
-    if (count == 0U || first >= bottom) {
-        return TAB_NO_GUESS;
-    }
+/* What a region costs when its pixels stay as they are. */
+static uint32_t cost_as_is(const guessing *g, uint32_t region_x, uint32_t region_y) {
+    const uint32_t x = region_x << REGION_BITS;
+    const uint32_t top = region_y << REGION_BITS;
+    const uint32_t count = (g->width - x < REGION) ? g->width - x : REGION;
+    const uint32_t bottom = (g->height - top < REGION) ? g->height : top + REGION;
     uint32_t edges = 0;
-    for (uint32_t y = first; y < bottom; y += 2U) {
+    for (uint32_t y = (top != 0U) ? top : g->step; y < bottom; y += g->step) {
         edges += count - (uint32_t)__builtin_popcount(marks_at(g, y * g->width + x, count));
     }
-    const tally t = g->tallies[(size_t)tile_y * g->across + tile_x];
+    const tally t = g->tallies[(size_t)region_y * g->across + region_x];
     if (edges == 0U || t.edges == 0U) {
-        return TAB_NO_GUESS;
+        return 0;
     }
     const uint32_t fresh = (uint32_t)((uint64_t)edges * (t.edges - t.repeats) / t.edges);
-    const uint32_t limit = (fresh * NEW_EDGE + (edges - fresh) * OLD_EDGE) / 10U;
-    uint32_t least = limit + 1U;
-    uint8_t best = TAB_NO_GUESS;
-    for (size_t w = 0; w < sizeof tried; ++w) {
-        uint32_t steps = 0;
-        for (uint32_t y = first; y < bottom && steps < least; y += 2U) {
-            steps += steps_of(tried[w], g->pixels + (size_t)y * g->width + x, g->width, count);
+    return (fresh * NEW_EDGE + (edges - fresh) * OLD_EDGE) / 8U;
+}
+
+static void cost_of_mode(const guessing *g, uint32_t mode, uint32_t region_x, uint32_t region_y, block_costs *costs) {
+    const uint32_t x = region_x << REGION_BITS;
+    const uint32_t top = region_y << REGION_BITS;
+    const uint32_t count = (g->width - x < REGION) ? g->width - x : REGION;
+    const uint32_t rows = (g->height - top < REGION) ? g->height - top : REGION;
+    const uint32_t *p = g->pixels + (size_t)top * g->width + x;
+    const uint32_t first = (top != 0U) ? 0U : g->step;
+    memset(costs, 0, sizeof *costs);
+#if TAB_X86
+    if (tab_cpu_has_avx2()) {
+        if (count == REGION) {
+            add_rows_quickly(mode, p, g->width, first, rows, g->step, costs);
+        } else {
+            add_short_rows_quickly(mode, p, g->width, count, first, rows, g->step, costs);
         }
-        if (steps < least) {
-            least = steps;
-            best = tried[w];
+        return;
+    }
+#endif
+    for (uint32_t y = first; y < rows; y += g->step) {
+        add_row_plainly(mode, p + (size_t)y * g->width, g->width, count, costs->of[y >> BLOCK_BITS]);
+    }
+}
+
+/* Chooses for each tile of a region the cheapest way, for tiles of one size. Returns what they cost. */
+static uint64_t choose_tiles(const guessing *g, const block_costs *costs, uint32_t level, uint32_t region_x,
+                             uint32_t region_y) {
+    const uint32_t bits = BLOCK_BITS + level;
+    const uint32_t each = 1U << (REGION_BITS - bits); /* tiles in a row of the region */
+    const uint32_t blocks = 1U << level; /* blocks in a row of a tile */
+    uint64_t sum = 0;
+    for (uint32_t ty = 0; ty < each && ((region_y << REGION_BITS) + (ty << bits)) < g->height; ++ty) {
+        uint8_t *modes = g->modes[level] + (size_t)((region_y << (REGION_BITS - bits)) + ty) * g->tiles[level];
+        for (uint32_t tx = 0; tx < each && ((region_x << REGION_BITS) + (tx << bits)) < g->width; ++tx) {
+            const uint32_t at = (region_x << (REGION_BITS - bits)) + tx;
+            const uint32_t before = (at != 0U) ? modes[at - 1U] : (uint32_t)TAB_NO_GUESS;
+            uint32_t least = UINT32_MAX;
+            for (uint32_t m = 1; m < MODES; ++m) {
+                uint32_t cost = (m == before) ? 0U : TURN;
+                for (uint32_t y = ty * blocks; y < (ty + 1U) * blocks; ++y) {
+                    for (uint32_t x = tx * blocks; x < (tx + 1U) * blocks; ++x) {
+                        cost += costs[m].of[y][x];
+                    }
+                }
+                if (cost < least) {
+                    least = cost;
+                    modes[at] = (uint8_t)m;
+                }
+            }
+            sum += (uint64_t)least * g->step + FOR_TILE;
         }
     }
-    return best;
+    return sum;
+}
+
+static uint32_t cost_of_region(const block_costs *costs) {
+    uint32_t sum = 0;
+    for (uint32_t y = 0; y < BLOCKS; ++y) {
+        for (uint32_t x = 0; x < BLOCKS; ++x) {
+            sum += costs->of[y][x];
+        }
+    }
+    return sum;
+}
+
+/* Costs of all ways to guess a region. Returns those of the best one, or more when it is not worth it anyway. */
+static uint32_t cost_region(const guessing *g, uint32_t limit, uint32_t region_x, uint32_t region_y,
+                            block_costs *costs) {
+    static const uint8_t order[MODES - 1] = {1, 2, 7, 12, 11, 5, 10, 3, 4, 6, 8, 9, 13};
+    uint32_t least = UINT32_MAX;
+    for (uint32_t k = 0; k < sizeof order; ++k) {
+        if (k == FIRST && least / HOPELESS > limit) {
+            break;
+        }
+        cost_of_mode(g, order[k], region_x, region_y, &costs[order[k]]);
+        const uint32_t cost = cost_of_region(&costs[order[k]]);
+        least = (cost < least) ? cost : least;
+    }
+    return least;
 }
 
 static void choose_task(void *context, uint32_t worker, uint32_t index) {
     guessing *g = context;
     (void)worker;
-    uint32_t guessed = 0;
-    for (uint32_t t = 0; t < g->across; ++t) {
-        const uint8_t mode = choose(g, t, index);
-        g->modes[(size_t)index * g->across + t] = mode;
-        guessed += mode != TAB_NO_GUESS;
+    uint64_t sums[LEVELS] = {0};
+    for (uint32_t r = 0; r < g->across; ++r) {
+        uint8_t *need = &g->needs[(size_t)index * g->across + r];
+        *need = 255;
+        const uint32_t as_is = cost_as_is(g, r, index);
+        if (as_is == 0U) {
+            continue;
+        }
+        block_costs costs[MODES];
+        const uint32_t least = cost_region(g, as_is * g->eagerness, r, index, costs);
+        const uint32_t ratio = (least + as_is - 1U) / as_is;
+        if (ratio > g->eagerness) {
+            continue;
+        }
+        *need = (uint8_t)ratio;
+        for (uint32_t level = g->finest; level < LEVELS; ++level) {
+            sums[level] += choose_tiles(g, costs, level, r, index);
+        }
     }
-    atomic_fetch_add_explicit(&g->guessed, guessed, memory_order_relaxed);
+    for (uint32_t level = 0; level < LEVELS; ++level) {
+        atomic_fetch_add_explicit(&g->costs[level], sums[level], memory_order_relaxed);
+    }
 }
 
-static uint32_t tiles_of(uint32_t side) {
-    return (side + TAB_GUESS_SIDE - 1U) >> TAB_GUESS_BITS;
+static uint32_t tiles_of(uint32_t side, uint32_t bits) {
+    return (side + (1U << bits) - 1U) >> bits;
 }
 
-bool tab_choose_guesses(tab_pool *pool, const uint32_t *pixels, uint32_t width, uint32_t height, tab_marks marks,
-                        uint8_t *modes, uint32_t *guessed) {
-    const uint32_t across = tiles_of(width);
-    const uint32_t down = tiles_of(height);
-    *guessed = 0;
-    if ((uint64_t)width * height <= KEYED) {
-        memset(modes, TAB_NO_GUESS, (size_t)across * down);
+bool tab_guesses_choose(tab_pool *pool, const uint32_t *pixels, uint32_t width, uint32_t height, tab_marks marks,
+                        uint32_t eagerness, tab_guesses *guesses) {
+    const uint32_t size = width * height;
+    const uint32_t regions = tiles_of(height, REGION_BITS);
+    *guesses = (tab_guesses){0};
+    if (size <= KEYED) {
         return true;
     }
     guessing g = {
         .pixels = pixels,
         .width = width,
         .height = height,
-        .across = across,
+        .across = tiles_of(width, REGION_BITS),
+        .eagerness = eagerness,
+        .step = (size <= FINE) ? 1U : 2U,
+        .finest = (size <= FINE) ? 0U : LARGE_FINEST,
         .marks = marks,
-        .modes = modes,
-        .strip_rows = (STRIP / width / TAB_GUESS_SIDE + 1U) * TAB_GUESS_SIDE,
+        .strip_rows = (STRIP / width / REGION + 1U) * REGION,
         .slots = malloc(((size_t)tab_pool_threads(pool) * sizeof *g.slots) << SLOT_BITS),
-        .tallies = calloc((size_t)across * down, sizeof *g.tallies),
+        .tallies = calloc((size_t)tiles_of(width, REGION_BITS) * regions, sizeof *g.tallies),
+        .needs = malloc((size_t)tiles_of(width, REGION_BITS) * regions),
     };
-    const bool is_fine = g.slots != NULL && g.tallies != NULL;
+    bool is_fine = g.slots != NULL && g.tallies != NULL && g.needs != NULL;
+    for (uint32_t level = g.finest; level < LEVELS; ++level) {
+        const uint32_t bits = BLOCK_BITS + level;
+        g.tiles[level] = tiles_of(width, bits);
+        g.modes[level] = calloc(g.tiles[level], tiles_of(height, bits));
+        is_fine = is_fine && g.modes[level] != NULL;
+    }
     if (is_fine) {
         tab_pool_run(pool, (height + g.strip_rows - 1U) / g.strip_rows, tally_task, &g);
-        tab_pool_run(pool, down, choose_task, &g);
-        *guessed = atomic_load(&g.guessed);
+        tab_pool_run(pool, regions, choose_task, &g);
+        uint32_t best = LEVELS - 1U;
+        for (uint32_t level = best; level-- > g.finest;) {
+            best = (atomic_load(&g.costs[level]) < atomic_load(&g.costs[best])) ? level : best;
+        }
+        const uint32_t bits = BLOCK_BITS + best;
+        *guesses = (tab_guesses){
+            .bits = bits,
+            .across = g.tiles[best],
+            .down = tiles_of(height, bits),
+            .modes = g.modes[best],
+            .needs = malloc((size_t)g.tiles[best] * tiles_of(height, bits)),
+        };
+        g.modes[best] = NULL;
+        is_fine = guesses->needs != NULL;
+        for (uint32_t t = 0; is_fine && t < guesses->across * guesses->down; ++t) {
+            const uint32_t x = t % guesses->across >> (REGION_BITS - bits);
+            const uint32_t y = t / guesses->across >> (REGION_BITS - bits);
+            guesses->needs[t] = g.needs[(size_t)y * g.across + x];
+        }
+    }
+    free(g.needs);
+    for (uint32_t level = 0; level < LEVELS; ++level) {
+        free(g.modes[level]);
     }
     free(g.slots);
     free(g.tallies);
     return is_fine;
 }
 
+uint32_t tab_guesses_share(const tab_guesses *guesses, uint32_t eagerness) {
+    const uint32_t tiles = guesses->across * guesses->down;
+    uint32_t guessed = 0;
+    for (uint32_t t = 0; t < tiles; ++t) {
+        guessed += guesses->needs[t] <= eagerness;
+    }
+    return (tiles != 0U) ? (uint32_t)((uint64_t)guessed * 100U / tiles) : 0U;
+}
+
+void tab_guesses_close(tab_guesses *guesses) {
+    free(guesses->needs);
+    free(guesses->modes);
+}
+
 static void guess_pixels(uint32_t mode, const uint32_t *p, uint32_t width, uint32_t count, uint32_t *out) {
-    uint32_t x = 0;
 #if TAB_X86
     if (tab_cpu_has_avx2()) {
-        x = row_quickly(mode, p, width, count, out);
+        row_quickly(mode, p, width, count, out);
+        return;
     }
 #endif
-    for (; x < count; ++x) {
+    for (uint32_t x = 0; x < count; ++x) {
         out[x] = minus(p[x], guess_plainly(mode, p + x, width));
+    }
+}
+
+/* Finds out for each tile what green says about red and blue in some rows of tiles, and takes that off. */
+static void cross_tiles(const guessing *g, uint32_t top, uint32_t bottom) {
+    static const tab_cross all = {TAB_CROSS_ONE, TAB_CROSS_ONE, 0};
+    const tab_guesses *s = g->guesses;
+    const uint32_t side = 1U << s->cross_bits;
+    for (; top < bottom; top += side) {
+        const uint32_t end = (bottom - top < side) ? bottom : top + side;
+        const uint32_t row = (top >> s->bits) * s->across;
+        tab_cross *cross = s->cross + (size_t)(top >> s->cross_bits) * s->cross_across;
+        tab_cross before = all;
+        for (uint32_t t = 0; t < s->cross_across; ++t) {
+            const uint32_t left = t << s->cross_bits;
+            const uint32_t count = (g->width - left < side) ? g->width - left : side;
+            uint32_t *tile = g->out + (size_t)top * g->width + left;
+            const bool is_guessed = tab_guess_mode(s, row + (left >> s->bits), g->eagerness) != TAB_NO_GUESS;
+            before = is_guessed ? tab_cross_choose(tile, g->width, count, end - top, before) : all;
+            for (uint32_t y = top; y < end; ++y) {
+                tab_cross_row(before, g->out + (size_t)y * g->width + left, count);
+            }
+            cross[t] = before;
+        }
+    }
+}
+
+static void guess_row(const guessing *g, uint32_t y) {
+    const tab_guesses *s = g->guesses;
+    const uint32_t tiles = (y >> s->bits) * s->across;
+    const uint32_t *row = g->pixels + (size_t)y * g->width;
+    uint32_t *out = g->out + (size_t)y * g->width;
+    if (y == 0U) {
+        out[0] = minus(row[0], 0xFF000000U);
+        for (uint32_t x = 1; x < g->width; ++x) {
+            out[x] = minus(row[x], row[x - 1U]);
+        }
+        return;
+    }
+    out[0] = minus(row[0], *(row - g->width));
+    for (uint32_t t = 0; t < s->across;) {
+        const uint32_t mode = tab_guess_mode(s, tiles + t, g->eagerness);
+        uint32_t end = t + 1U;
+        while (end < s->across && tab_guess_mode(s, tiles + end, g->eagerness) == mode) {
+            end += 1U;
+        }
+        const uint32_t from = (t != 0U) ? t << s->bits : 1U;
+        const uint32_t to = (end < s->across) ? end << s->bits : g->width;
+        if (to > from) {
+            guess_pixels(mode, row + from, g->width, to - from, out + from);
+        }
+        t = end;
     }
 }
 
 static void guess_task(void *context, uint32_t worker, uint32_t index) {
     const guessing *g = context;
     (void)worker;
-    const uint8_t *modes = g->chosen + (size_t)index * g->across;
-    const uint32_t top = index << TAB_GUESS_BITS;
-    const uint32_t bottom = (g->height - top < TAB_GUESS_SIDE) ? g->height : top + TAB_GUESS_SIDE;
+    const uint32_t top = index << REGION_BITS;
+    const uint32_t bottom = (g->height - top < REGION) ? g->height : top + REGION;
     for (uint32_t y = top; y < bottom; ++y) {
-        const uint32_t *row = g->pixels + (size_t)y * g->width;
-        uint32_t *out = g->out + (size_t)y * g->width;
-        if (y == 0U) {
-            out[0] = minus(row[0], 0xFF000000U);
-            for (uint32_t x = 1; x < g->width; ++x) {
-                out[x] = minus(row[x], row[x - 1U]);
-            }
-            continue;
-        }
-        out[0] = minus(row[0], *(row - g->width));
-        for (uint32_t t = 0; t < g->across;) {
-            uint32_t end = t + 1U;
-            while (end < g->across && modes[end] == modes[t]) {
-                end += 1U;
-            }
-            const uint32_t from = (t != 0U) ? t << TAB_GUESS_BITS : 1U;
-            const uint32_t to = (end < g->across) ? end << TAB_GUESS_BITS : g->width;
-            if (to > from) {
-                guess_pixels(modes[t], row + from, g->width, to - from, out + from);
-            }
-            t = end;
-        }
+        guess_row(g, y);
     }
+    cross_tiles(g, top, bottom);
 }
 
-void tab_guess(tab_pool *pool, const uint32_t *pixels, uint32_t width, uint32_t height, const uint8_t *modes,
-               uint32_t *out) {
+bool tab_guess(tab_pool *pool, const uint32_t *pixels, uint32_t width, uint32_t height, tab_guesses *guesses,
+               uint32_t eagerness, uint32_t *out) {
+    guesses->cross_bits = (guesses->bits < REGION_BITS) ? guesses->bits + 1U : REGION_BITS;
+    guesses->cross_across = tiles_of(width, guesses->cross_bits);
+    guesses->cross_down = tiles_of(height, guesses->cross_bits);
+    guesses->cross = malloc((size_t)guesses->cross_across * guesses->cross_down * sizeof *guesses->cross);
+    if (guesses->cross == NULL) {
+        return false;
+    }
     guessing g = {
         .pixels = pixels,
         .width = width,
         .height = height,
-        .across = tiles_of(width),
-        .chosen = modes,
+        .eagerness = eagerness,
+        .guesses = guesses,
         .out = out,
     };
-    tab_pool_run(pool, tiles_of(height), guess_task, &g);
+    tab_pool_run(pool, tiles_of(height, REGION_BITS), guess_task, &g);
+    return true;
 }
