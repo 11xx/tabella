@@ -93,20 +93,25 @@ typedef struct tabella_info {
     uint32_t width;
     uint32_t height;
     /*
-     * As the file says. Alpha may still be 255 everywhere. Animations are also clear where none of their frames has
-     * been, whatever this says.
+     * As the file says, which is only a hint: alpha may be 255 everywhere when this is true, and a lossless picture may
+     * have other alpha when it is false. Read a layout with alpha to be sure. Animations are also clear where none of
+     * their frames has been, whatever this says.
      */
     bool has_alpha;
     bool is_lossy; /* the pixels, or those of any frame, are only close to what the file was made from */
     bool has_profile; /* the file holds an ICC profile, which says what the colours mean */
-    bool can_read; /* false for an animation with a side above TABELLA_MOST_SIDE_READ, which is TABELLA_TOO_LARGE */
+    /*
+     * False for an animation with a side above TABELLA_MOST_SIDE_READ, which is TABELLA_TOO_LARGE. True speaks of the
+     * sides alone: the file can still be damaged, or need more memory than the limit.
+     */
+    bool can_read;
     bool is_animation;
     uint32_t frames; /* 1 for a still picture */
     uint32_t loops; /* how often players should show an animation, or 0 for no end */
     uint8_t background[4]; /* red, green, blue and alpha that an animation proposes, and players ignore */
 } tabella_info;
 
-/* Looks at the headers of a file, of which the first part may do. */
+/* Looks at the headers of a file, of which the first part may do. That they are sound says nothing about the rest. */
 tabella_status tabella_read_info(const uint8_t *file, size_t size, tabella_info *info);
 
 /*

@@ -102,6 +102,27 @@ static void widest_calls(void) {
     tabella_free(file);
 }
 
+/* A file whose two headers say different things about its alpha, which is there. */
+static void alpha_calls(void) {
+    enum {
+        HINT_AT = 42, /* behind the headers of the file, of the canvas and of the pixels */
+    };
+    const uint8_t clear[4] = {1, 2, 3, 0};
+    const tabella_picture picture = {.pixels = clear, .stride = 4, .width = 1, .height = 1, .layout = TABELLA_RGBA};
+    const tabella_extras extras = {.xmp = clear, .xmp_size = 3};
+    uint8_t *file = NULL;
+    size_t size = 0;
+    CHECK(tabella_write(&picture, &(tabella_options){.extras = &extras}, &file, &size) == TABELLA_OK);
+    CHECK(memcmp(file + 30, "VP8L", 4) == 0 && (file[HINT_AT] & 0x10U) != 0U);
+    file[HINT_AT] ^= 0x10U;
+    tabella_info info;
+    CHECK(tabella_read_info(file, size, &info) == TABELLA_OK);
+    CHECK(info.has_alpha);
+    uint8_t back[4];
+    CHECK(tabella_read(file, size, NULL, TABELLA_RGBA, back, 4) == TABELLA_OK && memcmp(back, clear, 4) == 0);
+    tabella_free(file);
+}
+
 static void animation_calls(void) {
     const tabella_picture good = {
         .pixels = pixels, .stride = (size_t)WIDTH * 4U, .width = WIDTH, .height = HEIGHT, .layout = TABELLA_RGBA};
@@ -175,6 +196,7 @@ int main(void) {
     write_calls();
     read_calls();
     widest_calls();
+    alpha_calls();
     animation_calls();
     lossy_calls();
     puts("calls answer as they should");

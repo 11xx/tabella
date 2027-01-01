@@ -195,7 +195,7 @@ static tabella_status open_still(tab_container *c, bool is_extended) {
     }
     c->width = c->still.width;
     c->height = c->still.height;
-    c->has_alpha = c->still.has_alpha;
+    c->has_alpha = c->has_alpha || c->still.has_alpha;
     return TABELLA_OK;
 }
 
