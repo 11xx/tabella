@@ -187,11 +187,11 @@ typedef struct tabella_shown {
  * Plays an animation from the first frame to the last. One thread at a time may use a player.
  *
  * It shows what libwebp shows, and with it the browsers, also where RFC 9649 says something else:
+ * - A frame has the size of its picture, whatever size it says itself.
  * - A full frame takes the place of all before it, whatever its alpha is, when its header says that it has none.
  * - Where a pixel without any alpha is laid over another, that one keeps its colour, also when it has no alpha either.
  * - Colours are mixed as they are stored, not as light. Parts of less than 1 are dropped at each step, so that a colour
  *   laid over the same one can become darker by 1, and hardly visible pixels lose what is below them.
- * Only a frame whose picture has another size than the frame says is TABELLA_DAMAGED here, while libwebp shows it.
  */
 typedef struct tabella_player tabella_player;
 

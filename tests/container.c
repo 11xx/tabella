@@ -22,7 +22,6 @@ static uint32_t any(uint32_t below) {
 typedef struct layout {
     uint8_t bytes[ROOM];
     size_t size;
-    bool is_contradicted; /* a frame has another size than its picture */
 } layout;
 
 static void add_number(layout *l, uint32_t number, uint32_t bytes) {
@@ -113,10 +112,7 @@ static void add_frame(layout *l, uint32_t width, uint32_t height) {
     uint32_t across = 1U + any(width - left * 2U);
     const uint32_t down = 1U + any(height - top * 2U);
     const size_t start = begin_frame(l, left, top, across, down);
-    if (any(40) == 0U) {
-        across += 1U;
-        l->is_contradicted = true;
-    }
+    across += (any(40) == 0U) ? 1U : 0U; /* the header of the pixels says something else */
     add_pixels(l, across, down);
     if (any(5) == 0U) {
         add_plain(l, "what", any(7));
@@ -126,7 +122,6 @@ static void add_frame(layout *l, uint32_t width, uint32_t height) {
 
 static void begin_file(layout *l) {
     l->size = 0;
-    l->is_contradicted = false;
     (void)begin_chunk(l, "RIFF");
     memcpy(l->bytes + l->size, "WEBP", 4);
     l->size += 4U;
@@ -260,7 +255,7 @@ static tabella_status walk_frame(uint32_t width, const char *const *parts, uint3
     return walk(l.bytes, l.size);
 }
 
-/* A frame has the size that it says, one picture, and at most one alpha, which comes first. */
+/* A frame has one picture, whose size counts, and at most one alpha, which comes first. */
 static void check_frames(void) {
     static const struct {
         const char *parts[4];
@@ -273,8 +268,8 @@ static void check_frames(void) {
         {{"some", "ALPH", "more", "VP8 "}, 4, 5, TABELLA_OK},
         {{"VP8L", "some", "more"}, 3, 5, TABELLA_OK},
         {{"ALPH", "VP8L"}, 2, 5, TABELLA_OK}, /* of no use, but allowed */
-        {{"VP8L"}, 1, 4, TABELLA_DAMAGED},
-        {{"VP8L"}, 1, 6, TABELLA_DAMAGED},
+        {{"VP8L"}, 1, 4, TABELLA_OK}, /* the size of the picture counts */
+        {{"VP8L"}, 1, 6, TABELLA_OK},
         {{NULL}, 0, 5, TABELLA_DAMAGED},
         {{"some"}, 1, 5, TABELLA_DAMAGED},
         {{"ALPH"}, 1, 5, TABELLA_DAMAGED},
@@ -369,11 +364,9 @@ int main(int argc, char **argv) {
         const tabella_status status = walk(l.bytes, l.size);
         WebPDemuxer *d = WebPDemux(&(WebPData){.bytes = l.bytes, .size = l.size});
         if (d != NULL && !is_broken) { /* with a wrong size, libwebp goes on elsewhere than the file says */
-            CHECK(status == (l.is_contradicted ? TABELLA_DAMAGED : TABELLA_OK)); /* libwebp believes the picture */
-            if (status == TABELLA_OK) {
-                compare(&l, d);
-                sound += 1U;
-            }
+            CHECK(status == TABELLA_OK);
+            compare(&l, d);
+            sound += 1U;
         }
         WebPDemuxDelete(d);
         const tabella_status cut = walk(l.bytes, any((uint32_t)l.size));

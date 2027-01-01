@@ -305,8 +305,8 @@ static tabella_status look_at_frame(const chunk *k, const tab_container *c, tab_
     if (status != TABELLA_OK) {
         return status;
     }
-    if (f.coded.width != number_at(p + 6, 3) + 1U || f.coded.height != number_at(p + 9, 3) + 1U ||
-        f.left + f.coded.width > c->width || f.top + f.coded.height > c->height) {
+    /* The frame says a size too, which may be another one: players show the picture as it is. */
+    if (f.left + f.coded.width > c->width || f.top + f.coded.height > c->height) {
         return TABELLA_DAMAGED;
     }
     *out = f;
