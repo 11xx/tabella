@@ -8,6 +8,7 @@ enum {
     RIFF_HEAD = 12,
     CHUNK_HEAD = 8, /* name and length of a chunk of a WebP file */
     PROFILE_HEAD = 128,
+    PROFILE_ENTRY = 12, /* for each part of a profile, behind their number */
 };
 
 static const char lost_colours[] = "has colours that would be lost; -s takes them for sRGB";
@@ -99,10 +100,14 @@ static bool is_near(uint32_t a, uint32_t b, uint32_t most) {
     return a - b + most <= 2U * most;
 }
 
-/* Whether a profile is one for red, green and blue, which is all that both formats can hold here. */
+/*
+ * Whether a profile is one for red, green and blue, which is all that both formats can hold here, and not plainly cut
+ * short, which pagella refuses.
+ */
 static bool is_rgb_profile(const uint8_t *p, size_t size) {
-    return size >= PROFILE_HEAD && number_at(p) == size && memcmp(p + 16, "RGB ", 4) == 0 &&
-           memcmp(p + 36, "acsp", 4) == 0;
+    enum { LEAST = PROFILE_HEAD + 4 };
+    return size >= LEAST && number_at(p) == size && memcmp(p + 16, "RGB ", 4) == 0 && memcmp(p + 36, "acsp", 4) == 0 &&
+           number_at(p + PROFILE_HEAD) <= (size - LEAST) / PROFILE_ENTRY;
 }
 
 /* Whether numbers in place of a profile say something else than sRGB. */

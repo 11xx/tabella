@@ -82,12 +82,13 @@ def pixels_of(path):
     return out
 
 
-def profile_for(space, more=b""):
-    """As much of a colour profile as programs look at."""
-    size = 128 + len(more)
+def profile_for(space, more=b"", parts=0):
+    """As much of a colour profile as programs look at, and how many parts it says follow."""
+    size = 132 + len(more)
     return (
         struct.pack(">I4sI4s4s4s12s4s", size, b"none", 0x02100000, b"mntr", space, b"XYZ ", b"", b"acsp")
         + bytes(88)
+        + struct.pack(">I", parts)
         + more
     )
 
@@ -235,11 +236,12 @@ def check_kept(place):
     expect("-s drops the profile", code == 0 and b"without ICCP, ABCD" in told and b"iCCP" not in dict(parts_of(back)))
     grey = png(place / "grey.png", kind=0)
     run(grey)
-    there.write_bytes(
-        webp((b"VP8X", bytes((0x20,)) + parts[0][1][1:]), (b"ICCP", b"p"), *webp_parts(place / "grey.webp"))
-    )
-    code, _, said = run("-f", "-o", back, there)
-    expect("a profile that would not fit is refused", code == 1 and "-s" in said and run("-s", "-f", there)[0] == 0)
+    for name, profile in (("would not fit", b"p"), ("is cut short", profile_for(b"RGB ", b"some", 1))):
+        there.write_bytes(
+            webp((b"VP8X", bytes((0x20,)) + parts[0][1][1:]), (b"ICCP", profile), *webp_parts(place / "grey.webp"))
+        )
+        code, _, said = run("-f", "-o", back, there)
+        expect(f"a profile that {name} is refused", code == 1 and "-s" in said and run("-s", "-f", there)[0] == 0)
 
 
 def check_profiles(place):
