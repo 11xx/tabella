@@ -263,7 +263,31 @@ void tab_container_find_notes(const tab_container *c, tab_bytes *exif, tab_bytes
     }
 }
 
-/* A frame that holds no picture has no pixels then. */
+/* Finds the picture among the chunks of a frame, which holds one, and at most one alpha before it. */
+static tabella_status look_inside(tab_chunks inside, tab_coded *out) {
+    tab_bytes alpha = {0};
+    for (;;) {
+        chunk k;
+        tabella_status status = next_chunk(&inside, &k);
+        const bool has_pixels = out->pixels.at != NULL;
+        if (k.name == NULL) {
+            if (status == TABELLA_OK) {
+                return has_pixels ? TABELLA_OK : TABELLA_DAMAGED;
+            }
+            return (has_pixels && status == TABELLA_CUT_OFF) ? TABELLA_OK : status; /* the pixels are there */
+        }
+        const bool is_alpha = is_named(&k, "ALPH");
+        const bool is_picture = is_named(&k, "VP8L") || is_named(&k, "VP8 ");
+        if ((has_pixels && (is_alpha || is_picture)) || (is_alpha && alpha.at != NULL)) {
+            return TABELLA_DAMAGED;
+        }
+        status = look_at_picture(&k, &alpha, out);
+        if (status != TABELLA_OK) {
+            return status;
+        }
+    }
+}
+
 static tabella_status look_at_frame(const chunk *k, const tab_container *c, tab_frame *out) {
     const uint8_t *p = k->content.at;
     if (k->content.size < FRAME_HEAD) {
@@ -276,24 +300,13 @@ static tabella_status look_at_frame(const chunk *k, const tab_container *c, tab_
         .is_blended = (p[15] & IS_NOT_BLENDED) == 0U,
         .is_cleared = (p[15] & IS_CLEARED) != 0U,
     };
-    tab_chunks inside = {.next = p + FRAME_HEAD, .end = p + k->content.size, .is_cut = !k->is_whole};
-    tab_bytes alpha = {0};
-    while (f.coded.pixels.at == NULL) {
-        chunk part;
-        tabella_status status = next_chunk(&inside, &part);
-        if (status == TABELLA_OK) {
-            if (part.name == NULL) {
-                *out = (tab_frame){0};
-                return TABELLA_OK;
-            }
-            status = look_at_picture(&part, &alpha, &f.coded);
-        }
-        if (status != TABELLA_OK) {
-            return status;
-        }
+    const tab_chunks inside = {.next = p + FRAME_HEAD, .end = p + k->content.size, .is_cut = !k->is_whole};
+    const tabella_status status = look_inside(inside, &f.coded);
+    if (status != TABELLA_OK) {
+        return status;
     }
-    /* The frame has a size of its own, which players do not look at. */
-    if (f.left + f.coded.width > c->width || f.top + f.coded.height > c->height) {
+    if (f.coded.width != number_at(p + 6, 3) + 1U || f.coded.height != number_at(p + 9, 3) + 1U ||
+        f.left + f.coded.width > c->width || f.top + f.coded.height > c->height) {
         return TABELLA_DAMAGED;
     }
     *out = f;
@@ -310,7 +323,7 @@ tabella_status tab_container_next(tab_container *c, tab_frame *frame) {
         }
         const bool is_frame = status == TABELLA_OK && is_named(&k, "ANMF");
         status = is_frame ? look_at_frame(&k, c, frame) : status;
-        if (status != TABELLA_OK || (is_frame && frame->coded.pixels.at != NULL)) {
+        if (status != TABELLA_OK || is_frame) {
             return status;
         }
     }

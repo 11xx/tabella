@@ -22,6 +22,7 @@ static uint32_t any(uint32_t below) {
 typedef struct layout {
     uint8_t bytes[ROOM];
     size_t size;
+    bool is_contradicted; /* a frame has another size than its picture */
 } layout;
 
 static void add_number(layout *l, uint32_t number, uint32_t bytes) {
@@ -55,27 +56,35 @@ static void add_plain(layout *l, const char *name, uint32_t bytes) {
     end_chunk(l, start);
 }
 
-/* The headers of a picture, and some bytes in place of pixels. */
-static void add_pixels(layout *l, uint32_t width, uint32_t height) {
-    if (any(3) == 0U) {
-        if (any(2) == 0U) {
-            add_plain(l, "ALPH", 1U + any(9));
-        }
-        const size_t start = begin_chunk(l, "VP8 ");
-        const uint32_t part = 3;
-        add_number(l, 0x10U | part << 5U, 3); /* a key frame that is shown, and the size of its first part */
-        add_number(l, 0x2A019DU, 3);
-        add_number(l, width, 2);
-        add_number(l, height, 2);
-        add_number(l, 0, 3U + any(9));
-        end_chunk(l, start);
-        return;
-    }
+/* Both write the headers of a picture, and some bytes in place of pixels. */
+static void add_lossy(layout *l, uint32_t width, uint32_t height) {
+    const size_t start = begin_chunk(l, "VP8 ");
+    const uint32_t part = 3;
+    add_number(l, 0x10U | part << 5U, 3); /* a key frame that is shown, and the size of its first part */
+    add_number(l, 0x2A019DU, 3);
+    add_number(l, width, 2);
+    add_number(l, height, 2);
+    add_number(l, 0, 3U + any(9));
+    end_chunk(l, start);
+}
+
+static void add_lossless(layout *l, uint32_t width, uint32_t height) {
     const size_t start = begin_chunk(l, "VP8L");
     l->bytes[l->size++] = 0x2F;
     add_number(l, (width - 1U) | (height - 1U) << 14U | any(2) << 28U, 4);
     add_number(l, 0, 2U + any(9));
     end_chunk(l, start);
+}
+
+static void add_pixels(layout *l, uint32_t width, uint32_t height) {
+    if (any(3) != 0U) {
+        add_lossless(l, width, height);
+        return;
+    }
+    if (any(2) == 0U) {
+        add_plain(l, "ALPH", 1U + any(9));
+    }
+    add_lossy(l, width, height);
 }
 
 static void add_canvas(layout *l, uint32_t bits, uint32_t width, uint32_t height) {
@@ -86,19 +95,28 @@ static void add_canvas(layout *l, uint32_t bits, uint32_t width, uint32_t height
     end_chunk(l, start);
 }
 
-static void add_frame(layout *l, uint32_t width, uint32_t height) {
+/* Begins a frame whose place is given in steps of two pixels. */
+static size_t begin_frame(layout *l, uint32_t left, uint32_t top, uint32_t width, uint32_t height) {
     const size_t start = begin_chunk(l, "ANMF");
+    add_number(l, left, 3);
+    add_number(l, top, 3);
+    add_number(l, width - 1U, 3);
+    add_number(l, height - 1U, 3);
+    add_number(l, any(1U << 24U), 3);
+    add_number(l, any(4), 1);
+    return start;
+}
+
+static void add_frame(layout *l, uint32_t width, uint32_t height) {
     const uint32_t left = any(width) / 2U;
     const uint32_t top = any(height) / 2U;
     uint32_t across = 1U + any(width - left * 2U);
     const uint32_t down = 1U + any(height - top * 2U);
-    add_number(l, left, 3);
-    add_number(l, top, 3);
-    add_number(l, across - 1U, 3);
-    add_number(l, down - 1U, 3);
-    add_number(l, any(1U << 24U), 3);
-    add_number(l, any(4), 1);
-    across += (any(40) == 0U) ? 1U : 0U; /* the header of the pixels says something else */
+    const size_t start = begin_frame(l, left, top, across, down);
+    if (any(40) == 0U) {
+        across += 1U;
+        l->is_contradicted = true;
+    }
     add_pixels(l, across, down);
     if (any(5) == 0U) {
         add_plain(l, "what", any(7));
@@ -108,6 +126,7 @@ static void add_frame(layout *l, uint32_t width, uint32_t height) {
 
 static void begin_file(layout *l) {
     l->size = 0;
+    l->is_contradicted = false;
     (void)begin_chunk(l, "RIFF");
     memcpy(l->bytes + l->size, "WEBP", 4);
     l->size += 4U;
@@ -220,6 +239,88 @@ static tabella_status walk(const uint8_t *file, size_t size) {
     return status;
 }
 
+/* What comes of an animation of 5 by 6 pixels whose only frame says that it has some width, and holds some chunks. */
+static tabella_status walk_frame(uint32_t width, const char *const *parts, uint32_t count) {
+    static layout l;
+    begin_file(&l);
+    add_canvas(&l, 2, 5, 6);
+    add_plain(&l, "ANIM", 6);
+    const size_t start = begin_frame(&l, 0, 0, width, 6);
+    for (uint32_t i = 0; i < count; ++i) {
+        if (strcmp(parts[i], "VP8L") == 0) {
+            add_lossless(&l, 5, 6);
+        } else if (strcmp(parts[i], "VP8 ") == 0) {
+            add_lossy(&l, 5, 6);
+        } else {
+            add_plain(&l, parts[i], 3);
+        }
+    }
+    end_chunk(&l, start);
+    end_file(&l);
+    return walk(l.bytes, l.size);
+}
+
+/* A frame has the size that it says, one picture, and at most one alpha, which comes first. */
+static void check_frames(void) {
+    static const struct {
+        const char *parts[4];
+        uint32_t count;
+        uint32_t width;
+        tabella_status status;
+    } cases[] = {
+        {{"VP8L"}, 1, 5, TABELLA_OK},
+        {{"ALPH", "VP8 "}, 2, 5, TABELLA_OK},
+        {{"some", "ALPH", "more", "VP8 "}, 4, 5, TABELLA_OK},
+        {{"VP8L", "some", "more"}, 3, 5, TABELLA_OK},
+        {{"ALPH", "VP8L"}, 2, 5, TABELLA_OK}, /* of no use, but allowed */
+        {{"VP8L"}, 1, 4, TABELLA_DAMAGED},
+        {{"VP8L"}, 1, 6, TABELLA_DAMAGED},
+        {{NULL}, 0, 5, TABELLA_DAMAGED},
+        {{"some"}, 1, 5, TABELLA_DAMAGED},
+        {{"ALPH"}, 1, 5, TABELLA_DAMAGED},
+        {{"VP8L", "VP8L"}, 2, 5, TABELLA_DAMAGED},
+        {{"VP8 ", "some", "VP8L"}, 3, 5, TABELLA_DAMAGED},
+        {{"ALPH", "ALPH", "VP8 "}, 3, 5, TABELLA_DAMAGED},
+        {{"VP8 ", "ALPH"}, 2, 5, TABELLA_DAMAGED},
+    };
+    for (uint32_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        CHECK(walk_frame(cases[i].width, cases[i].parts, cases[i].count) == cases[i].status);
+    }
+}
+
+/* Notes and unknown chunks may stand anywhere, and so before the header of an extended file. */
+static void check_early_chunks(void) {
+    static layout l;
+    tab_container c;
+    tab_bytes exif;
+    tab_bytes xmp;
+    begin_file(&l);
+    add_plain(&l, "XMP ", 7);
+    add_plain(&l, "some", 3);
+    add_canvas(&l, 4, 5, 6);
+    add_lossless(&l, 5, 6);
+    end_file(&l);
+    CHECK(tab_container_open(l.bytes, l.size, &c) == TABELLA_OK && c.still.pixels.at != NULL);
+    tab_container_find_notes(&c, &exif, &xmp);
+    CHECK(exif.at == NULL && xmp.at == l.bytes + 20 && xmp.size == 7U);
+    begin_file(&l);
+    add_plain(&l, "some", 3);
+    const size_t head = l.size;
+    add_canvas(&l, 2, 5, 6);
+    add_plain(&l, "ANIM", 6);
+    const size_t start = begin_frame(&l, 0, 0, 5, 6);
+    add_lossless(&l, 5, 6);
+    end_chunk(&l, start);
+    end_file(&l);
+    CHECK(tab_container_open(l.bytes, l.size, &c) == TABELLA_OK && c.is_animation);
+    tab_frame f;
+    CHECK(tab_container_next(&c, &f) == TABELLA_OK && f.coded.width == 5U);
+    for (size_t cut = 0; cut < l.size; ++cut) {
+        const tabella_status status = walk(l.bytes, cut);
+        CHECK(status == TABELLA_CUT_OFF || (status == TABELLA_OK && cut > head));
+    }
+}
+
 static void check_by_hand(void) {
     static layout l;
     begin_file(&l);
@@ -256,6 +357,8 @@ int main(int argc, char **argv) {
     uint32_t sound = 0;
     static layout l;
     check_by_hand();
+    check_early_chunks();
+    check_frames();
     for (uint32_t n = first; n < first + count; ++n) {
         state = n * UINT64_C(0x9E3779B97F4A7C15) + 7U;
         lay_out(&l);
@@ -266,9 +369,11 @@ int main(int argc, char **argv) {
         const tabella_status status = walk(l.bytes, l.size);
         WebPDemuxer *d = WebPDemux(&(WebPData){.bytes = l.bytes, .size = l.size});
         if (d != NULL && !is_broken) { /* with a wrong size, libwebp goes on elsewhere than the file says */
-            CHECK(status == TABELLA_OK);
-            compare(&l, d);
-            sound += 1U;
+            CHECK(status == (l.is_contradicted ? TABELLA_DAMAGED : TABELLA_OK)); /* libwebp believes the picture */
+            if (status == TABELLA_OK) {
+                compare(&l, d);
+                sound += 1U;
+            }
         }
         WebPDemuxDelete(d);
         const tabella_status cut = walk(l.bytes, any((uint32_t)l.size));

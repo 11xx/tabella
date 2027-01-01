@@ -63,7 +63,7 @@ tabella_status tab_container_open(const uint8_t *file, size_t size, tab_containe
 /* Finds EXIF and XMP wherever they are, as far as the header of an extended file announces them and the file goes. */
 void tab_container_find_notes(const tab_container *c, tab_bytes *exif, tab_bytes *xmp);
 
-/* Goes to the next frame of an animation. Behind the last one, the frame has no pixels. */
+/* Goes to the next frame of an animation, which has pixels. Behind the last one it has none. */
 tabella_status tab_container_next(tab_container *c, tab_frame *frame);
 
 #endif
