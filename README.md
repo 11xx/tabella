@@ -19,9 +19,9 @@ These are geometric means over 25 screens, documents, maps, diagrams and photogr
 
 ## Pictures for the web
 
-On 52 pictures from the web, tabella took 5.4 ms to save a picture and 0.65 ms to open it on one thread. At level 6, libwebp took 25.6 and 1.1 ms. tabella's files were 1% smaller.
+We tried 52 pictures from the web on one thread. Saving a picture took 5.4 ms with tabella and 25.6 ms with libwebp at level 6. Opening it took 0.65 ms with tabella and 1.1 ms with libwebp. tabella's files were 1% smaller.
 
-For the four large photographs, the average time to save fell from 345 ms to 53, and the files were 3% smaller. If you can spare a little detail, lossy WebP makes much smaller photographs.
+The four large photographs took an average of 53 ms each to save with tabella and 345 ms with libwebp. tabella's files were 3% smaller. If you can spare a little detail, lossy WebP makes much smaller photographs.
 
 ## Install
 
