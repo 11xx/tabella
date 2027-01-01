@@ -156,8 +156,7 @@ static void write_frame(tabella_animation_writer *w, tabella_rectangle r, const 
 static void write_part(tabella_animation_writer *w, tab_change_box c) {
     const uint32_t width = w->animation.width;
     const uint32_t *corner = w->next + (size_t)c.box.top * width + c.box.left;
-    if (!c.has_holes) {
-        tab_cut_out(w->next, w->shown, width, c.box, w->part);
+    if (!c.has_holes && tab_cut_out(w->next, w->shown, width, c.box, w->part)) {
         const uint64_t cut = tab_count_edges(w->part, c.box.width, c.box.width, c.box.height);
         const uint64_t all = tab_count_edges(corner, width, c.box.width, c.box.height);
         if (cut * 100U <= all * MOST_CUT) {
@@ -222,8 +221,10 @@ static void add_time(tabella_animation_writer *w, uint32_t milliseconds) {
     while (milliseconds > MOST_MILLISECONDS - w->milliseconds) {
         milliseconds -= MOST_MILLISECONDS - w->milliseconds;
         set_time(w, MOST_MILLISECONDS);
-        static const uint32_t nothing = 0;
-        write_frame(w, (tabella_rectangle){.width = 1, .height = 1}, &nothing, 1, true);
+        const uint32_t first = w->next[0];
+        const bool is_blended = !tab_is_hidden(first);
+        const uint32_t pixel = is_blended ? 0U : first;
+        write_frame(w, (tabella_rectangle){.width = 1, .height = 1}, &pixel, 1, is_blended);
     }
     set_time(w, w->milliseconds + milliseconds);
 }

@@ -83,14 +83,23 @@ tab_change_box tab_find_changes(tab_pool *pool, const uint32_t *now, const uint3
     };
 }
 
-void tab_cut_out(const uint32_t *now, const uint32_t *before, uint32_t width, tabella_rectangle box, uint32_t *part) {
+bool tab_is_hidden(uint32_t pixel) {
+    return pixel != 0U && tab_little32(pixel) >> 24U == 0U;
+}
+
+bool tab_cut_out(const uint32_t *now, const uint32_t *before, uint32_t width, tabella_rectangle box, uint32_t *part) {
     for (uint32_t y = 0; y < box.height; ++y) {
         const size_t row = (size_t)(box.top + y) * width + box.left;
         uint32_t *to = part + (size_t)y * box.width;
         for (uint32_t x = 0; x < box.width; ++x) {
-            to[x] = (now[row + x] != before[row + x]) ? now[row + x] : 0U;
+            const bool is_new = now[row + x] != before[row + x];
+            if (!is_new && tab_is_hidden(now[row + x])) {
+                return false;
+            }
+            to[x] = is_new ? now[row + x] : 0U;
         }
     }
+    return true;
 }
 
 uint64_t tab_count_edges(const uint32_t *pixels, uint32_t stride, uint32_t width, uint32_t height) {

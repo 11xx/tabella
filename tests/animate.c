@@ -121,6 +121,66 @@ static bool has_holes(const film *f) {
     return false;
 }
 
+/* Plays by the rules of RFC 9649 alone, where a pixel without any alpha is black once something was laid over it. */
+typedef struct strict {
+    uint8_t *canvas;
+    WebPDemuxer *demuxer;
+    WebPIterator frame;
+    uint32_t width, height;
+} strict;
+
+static void strict_open(strict *s, const film *f, const uint8_t *file, size_t size) {
+    *s = (strict){.width = f->width, .height = f->height};
+    s->canvas = calloc((size_t)f->width * f->height, 4);
+    s->demuxer = WebPDemux(&(WebPData){.bytes = file, .size = size});
+    CHECK(s->canvas != NULL && s->demuxer != NULL);
+}
+
+static void strict_close(strict *s) {
+    WebPDemuxReleaseIterator(&s->frame);
+    WebPDemuxDelete(s->demuxer);
+    free(s->canvas);
+}
+
+static void strict_lay_over(uint8_t *under, const uint8_t *over) {
+    const uint32_t over_part = over[3] * 255U;
+    const uint32_t under_part = under[3] * (255U - over[3]);
+    const uint32_t both = over_part + under_part;
+    for (uint32_t k = 0; k < 3U; ++k) {
+        under[k] = (uint8_t)((both == 0U) ? 0U : (over[k] * over_part + under[k] * under_part + both / 2U) / both);
+    }
+    under[3] = (uint8_t)((both + 127U) / 255U);
+}
+
+static uint8_t *strict_row(const strict *s, int y) {
+    return s->canvas + ((size_t)(s->frame.y_offset + y) * s->width + (size_t)s->frame.x_offset) * 4U;
+}
+
+static void strict_next(strict *s) {
+    WebPIterator *f = &s->frame;
+    if (f->frame_num == 0) {
+        CHECK(WebPDemuxGetFrame(s->demuxer, 1, f));
+    } else {
+        for (int y = 0; f->dispose_method == WEBP_MUX_DISPOSE_BACKGROUND && y < f->height; ++y) {
+            memset(strict_row(s, y), 0, (size_t)f->width * 4U);
+        }
+        CHECK(WebPDemuxNextFrame(f));
+    }
+    int width = 0;
+    int height = 0;
+    uint8_t *p = WebPDecodeRGBA(f->fragment.bytes, f->fragment.size, &width, &height);
+    CHECK(p != NULL && width == f->width && height == f->height);
+    for (int i = 0; i < width * height; ++i) {
+        uint8_t *to = strict_row(s, i / width) + (size_t)(i % width) * 4U;
+        if (f->blend_method == WEBP_MUX_BLEND) {
+            strict_lay_over(to, p + (size_t)i * 4U);
+        } else {
+            memcpy(to, p + (size_t)i * 4U, 4);
+        }
+    }
+    WebPFree(p);
+}
+
 /* Compares what is shown with the pictures. Those that are alike may be one, or last for several frames. */
 static uint32_t compare(const film *f, const uint8_t *file, size_t size) {
     WebPAnimDecoderOptions options;
@@ -136,6 +196,8 @@ static uint32_t compare(const film *f, const uint8_t *file, size_t size) {
     const size_t bytes = (size_t)f->width * f->height * 4U;
     uint8_t *mine = malloc(bytes);
     CHECK(mine != NULL);
+    strict by_rules;
+    strict_open(&by_rules, f, file, size);
     uint32_t frames = 0;
     for (uint32_t i = 0; i < f->count;) {
         uint64_t left = f->milliseconds[i];
@@ -150,6 +212,8 @@ static uint32_t compare(const film *f, const uint8_t *file, size_t size) {
             CHECK(tabella_player_next(player, mine, (size_t)f->width * 4U, &shown) == TABELLA_OK && !shown.is_end);
             CHECK(WebPAnimDecoderGetNext(d, &theirs, &end) && shown.milliseconds <= left);
             CHECK(memcmp(mine, f->pictures[i], bytes) == 0 && memcmp(theirs, f->pictures[i], bytes) == 0);
+            strict_next(&by_rules);
+            CHECK(memcmp(by_rules.canvas, f->pictures[i], bytes) == 0);
             left -= shown.milliseconds;
             frames += 1U;
         } while (left != 0U);
@@ -157,6 +221,7 @@ static uint32_t compare(const film *f, const uint8_t *file, size_t size) {
     }
     CHECK(frames == info.frames && !WebPAnimDecoderHasMoreFrames(d));
     free(mine);
+    strict_close(&by_rules);
     tabella_player_close(player);
     WebPAnimDecoderDelete(d);
     return frames;
@@ -184,12 +249,37 @@ static void show_clear_rest(void) {
     free(f.pictures[1]);
 }
 
+/* Colours that only a clear pixel has, beside pixels that change, and below a frame that only makes time pass. */
+static void keep_hidden_colours(void) {
+    enum {
+        WIDTH = 5,
+    };
+    uint8_t first[WIDTH * 4];
+    uint8_t second[WIDTH * 4];
+    for (uint32_t x = 0; x < WIDTH; ++x) {
+        put_colour(first + (size_t)x * 4U, (x == 2U ? 0U : 255U) << 24U | (x + 1U));
+    }
+    memcpy(second, first, sizeof second);
+    second[0] = 155;
+    second[(WIDTH - 1) * 4] = 170;
+    film f = {.width = WIDTH, .height = 1, .count = 2, .milliseconds = {10, 10}, .pictures = {first, second}};
+    size_t size = 0;
+    uint8_t *file = write_film(&f, 1, &size);
+    CHECK(compare(&f, file, size) == 2U);
+    tabella_free(file);
+    f = (film){.width = 1, .height = 1, .count = 1, .milliseconds = {40000000}, .pictures = {first + 8}};
+    file = write_film(&f, 1, &size);
+    CHECK(compare(&f, file, size) == 3U);
+    tabella_free(file);
+}
+
 int main(int argc, char **argv) {
     const uint32_t first = argc > 1 ? (uint32_t)atoi(argv[1]) : 0;
     const uint32_t count = argc > 2 ? (uint32_t)atoi(argv[2]) : 1000;
     uint64_t sum = UINT64_C(0xCBF29CE484222325);
     uint32_t frames = 0;
     show_clear_rest();
+    keep_hidden_colours();
     for (uint32_t n = first; n < first + count; ++n) {
         state = n * UINT64_C(0x9E3779B97F4A7C15) + 11U;
         film f = {0};

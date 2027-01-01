@@ -20,7 +20,7 @@ In a new process, the system has to find memory for each page that is touched fo
 A frame of a WebP animation is a picture of its own that covers a rectangle of the canvas. It cannot copy from the frame before, so all that can be saved is what a frame need not say. (`animation_out.c`, `changes.c`)
 
 - The rectangle holds all pixels that differ from the picture before, and begins at even places, as the format wants.
-- Inside of it, pixels that do not change become transparent, so that the old ones show through. When that takes away too few of the edges on which the size depends, the frame says all pixels instead.
+- Inside of it, pixels that do not change become transparent, so that the old ones show through. When that takes away too few of the edges on which the size depends, the frame says all pixels instead. It also does where a transparent pixel has a colour of its own: RFC 9649 turns it black when another is laid over it, while libwebp keeps it.
 - Where new pixels are not opaque they cannot be laid over old ones. Then the rectangle takes the place of what is there, or the place of the last frame is cleared first: whichever leaves fewer edges.
 - A picture like the one before only lets that one last longer.
 - After ten seconds the next change is a full picture, so that a player can go on from there.
