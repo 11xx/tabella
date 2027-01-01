@@ -66,6 +66,8 @@ One thread holds two rows of blocks at a time, several hold two more than there 
 - reads files that were broken in many ways, with nothing behind the memory that it may touch;
 - lets each request for memory fail in turn.
 
+`make -j8 check-landing` takes less than half a minute and is for every change: all test programs, the longest ones with fewer cases, in the build with the address and undefined behaviour sanitizers. What only the whole check finds are faults of the other three builds, such as in the code without vectors, differences between builds, races between threads, and rare cases.
+
 All builds have to write the same bytes. `make fuzz` lets libFuzzer look for more, and `tests/second.sh` compares with FFmpeg's own decoder.
 
 The checks on GitHub run all this with gcc and clang on x86-64 and ARM, and the tests without sanitizers on 32-bit x86 and macOS. The sums that the random test prints have to be the same on all of them. Once a day the fuzzer goes on from what it found before.

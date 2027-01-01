@@ -76,17 +76,23 @@ CONTAINER_COUNT ?= 20000
 LOSSY_COUNT ?= 1700
 STREAM_COUNT ?= 1500
 ODD_COUNT ?= 600
+ANIMATE_COUNT ?= 1000
+# Each request for memory that fails takes a run of its own. With 4, only each fourth one fails.
+NO_MEMORY_STEP ?= 1
 # The linker of macOS cannot put itself between a program and malloc.
 TESTS = random lossy streams damage limits container extras play animate calls \
     $(if $(filter Darwin,$(shell uname)),,no_memory odd)
+test-programs: $(TESTS:%=$(OUT)/tests/%)
 test: $(TESTS:%=$(OUT)/%.txt)
 $(OUT)/random.txt: RUN = $(FIRST) $(RANDOM_COUNT)
-$(OUT)/extras.txt $(OUT)/play.txt $(OUT)/animate.txt: RUN = $(FIRST) 1000
+$(OUT)/extras.txt $(OUT)/play.txt: RUN = $(FIRST) 1000
+$(OUT)/animate.txt: RUN = $(FIRST) $(ANIMATE_COUNT)
 $(OUT)/lossy.txt: RUN = $(FIRST) $(LOSSY_COUNT)
 $(OUT)/streams.txt: RUN = $(FIRST) $(STREAM_COUNT)
 $(OUT)/odd.txt: RUN = $(FIRST) $(ODD_COUNT)
 $(OUT)/damage.txt: RUN = $(FIRST) $(DAMAGE_COUNT)
 $(OUT)/container.txt: RUN = $(FIRST) $(CONTAINER_COUNT)
+$(OUT)/no_memory.txt: RUN = $(NO_MEMORY_STEP)
 $(OUT)/%.txt: $(OUT)/tests/% always
 	@$(RUNNER) $< $(RUN) > $@.part || { cat $@.part; exit 1; }
 	@mv $@.part $@
@@ -119,6 +125,17 @@ check-threads:
 	    $(OUT)/thread/animate.txt $(OUT)/thread/lossy.txt $(OUT)/thread/streams.txt $(OUT)/thread/odd.txt
 check-header:
 	$(CXX) -std=c++20 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c++ include/tabella.h
+
+# What every landing has to pass: all test programs in one build with both sanitizers, the longest ones with fewer cases
+# than in `check`. check-build compiles them without running any.
+LANDING = --no-print-directory OUT=$(OUT)/landing WERROR=-Werror \
+    CFLAGS='-O1 -g -DTAB_THREAD_PIXELS=1000 $(SANITIZERS)'
+check-build:
+	$(MAKE) $(LANDING) test-programs
+check-landing: check-header check-build
+	ASAN_OPTIONS='$(ASAN_OPTIONS):$(strip $(RETURNED))' $(MAKE) $(LANDING) \
+	    RANDOM_COUNT=100 DAMAGE_COUNT=100 ODD_COUNT=300 ANIMATE_COUNT=400 NO_MEMORY_STEP=4 test
+	@echo "the check of a landing passed"
 
 # Turns small pictures around with the tool, and gives it some that it has to refuse.
 check-tool: tool
@@ -175,5 +192,6 @@ clean:
 -include $(OBJECTS:.o=.d) $(wildcard $(OUT)/shared/*.d) $(wildcard $(OUT)/tests/*.d)
 .SECONDARY:
 
-.PHONY: all shared tool check-tool check-install install-shared install-tool try test check check-strict \
-    check-sanitized check-plain check-threads check-header fuzz race install format clean always
+.PHONY: all shared tool check-tool check-install install-shared install-tool try test test-programs check \
+    check-strict check-sanitized check-plain check-threads check-header check-build check-landing \
+    fuzz race install format clean always
