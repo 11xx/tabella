@@ -199,6 +199,17 @@ static tabella_status open_still(tab_container *c, bool is_extended) {
     return TABELLA_OK;
 }
 
+/* Whether a chunk says something about pixels. Others may stand anywhere, also before the header of the canvas. */
+static bool is_needed(const chunk *k) {
+    static const char *const names[] = {"VP8X", "ICCP", "ANIM", "ANMF", "ALPH", "VP8L", "VP8 "};
+    for (uint32_t i = 0; i < sizeof names / sizeof *names; ++i) {
+        if (is_named(k, names[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 tabella_status tab_container_open(const uint8_t *file, size_t size, tab_container *c) {
     *c = (tab_container){0};
     const size_t head = (size < FILE_HEAD) ? size : FILE_HEAD;
@@ -217,9 +228,13 @@ tabella_status tab_container_open(const uint8_t *file, size_t size, tab_containe
         .end = file + ((said < size) ? (size_t)said : size), /* what follows the file is not part of it */
         .is_cut = size < said,
     };
+    c->all = c->rest;
     tab_chunks behind = c->rest;
     chunk first;
-    tabella_status status = next_chunk(&behind, &first);
+    tabella_status status;
+    do {
+        status = next_chunk(&behind, &first);
+    } while (status == TABELLA_OK && first.name != NULL && !is_needed(&first));
     const bool is_extended = status == TABELLA_OK && first.name != NULL && is_named(&first, "VP8X");
     if (is_extended) {
         c->rest = behind;
@@ -228,7 +243,6 @@ tabella_status tab_container_open(const uint8_t *file, size_t size, tab_containe
     if (status != TABELLA_OK) {
         return status;
     }
-    c->all = c->rest;
     return c->is_animation ? open_animation(c) : open_still(c, is_extended);
 }
 

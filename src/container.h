@@ -53,7 +53,7 @@ typedef struct tab_container {
     uint32_t background; /* alpha at the top, then red, green and blue */
     tab_bytes profile;
     tab_coded still; /* the picture of a file that is no animation */
-    tab_chunks all; /* but for the header of an extended file */
+    tab_chunks all;
     tab_chunks rest; /* what follows the still picture, or the frames of an animation and what follows them */
 } tab_container;
 

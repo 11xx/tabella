@@ -91,6 +91,28 @@ static void read_theirs(const uint8_t *file, size_t size, const tabella_extras *
     WebPMuxDelete(mux);
 }
 
+/* The notes of a file that were moved before its header are still found, and the pixels are the same. */
+static void read_moved(const uint8_t *file, size_t size, const tabella_extras *right, const uint8_t *pixels,
+                       uint32_t width) {
+    const size_t notes = (right->exif_size != 0U ? 8U + right->exif_size + (right->exif_size & 1U) : 0U) +
+                         (right->xmp_size != 0U ? 8U + right->xmp_size + (right->xmp_size & 1U) : 0U);
+    enum {
+        START = 12, /* of the chunks */
+    };
+    uint8_t *moved = malloc(size);
+    CHECK(moved != NULL);
+    memcpy(moved, file, START);
+    memcpy(moved + START, file + size - notes, notes);
+    memcpy(moved + START + notes, file + START, size - notes - START);
+    read_back(moved, size, right);
+    uint8_t *back = NULL;
+    tabella_info info;
+    CHECK(tabella_read_new(moved, size, NULL, TABELLA_RGBA, &back, &info) == TABELLA_OK);
+    CHECK(info.width == width && memcmp(back, pixels, (size_t)width * info.height * 4U) == 0);
+    tabella_free(back);
+    free(moved);
+}
+
 static void check_one(void) {
     static uint8_t pixels[SIDE * SIDE * 4];
     static uint8_t parts[3][ROOM + 8];
@@ -137,6 +159,7 @@ static void check_one(void) {
     CHECK(WebPGetFeatures(file, size, &extended) == VP8_STATUS_OK && simple.has_alpha == extended.has_alpha);
     read_back(file, size, &extras);
     read_cut(file, size, &extras);
+    read_moved(file, size, &extras, pixels, width);
     read_theirs(plain, plain_size, &extras);
     tabella_extras *none = NULL;
     const tabella_options tight = {.memory = sizeof(tabella_extras)};
