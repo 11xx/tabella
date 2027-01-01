@@ -78,11 +78,11 @@ static void put(bits *b, uint32_t value, uint32_t count) {
     }
 }
 
-static void begin_file(bits *b, uint32_t side) {
+static void begin_file(bits *b, uint32_t width, uint32_t height) {
     memcpy(b->bytes, "RIFF\0\0\0\0WEBPVP8L", 16);
     b->count = 20U * 8U;
     put(b, 0x2F, 8);
-    put(b, (side - 1U) | (side - 1U) << 14U, 32);
+    put(b, (width - 1U) | (height - 1U) << 14U, 32);
 }
 
 static uint32_t end_file(bits *b) {
@@ -110,7 +110,7 @@ static void read_many_groups(void) {
         SIDE = 13,
     };
     static bits b;
-    begin_file(&b, SIDE);
+    begin_file(&b, SIDE, SIDE);
     put(&b, 0, 2); /* nothing was changed, and there is no cache */
     put(&b, 1U | 2U << 1U, 4); /* tiles of 16 pixels, whose groups follow */
     put(&b, 0, 1);
@@ -128,11 +128,34 @@ static void read_many_groups(void) {
     tabella_free(back);
 }
 
+/* A picture of one colour, in rows with a byte between them, which must not ask for memory that it can do without. */
+static void read_with_gaps(uint32_t width, uint32_t height, size_t memory) {
+    static const uint8_t pixel[4] = {10, 20, 30, 40};
+    static bits b;
+    memset(&b, 0, sizeof b);
+    begin_file(&b, width, height);
+    put(&b, 0, 3); /* nothing was changed, and there is neither a cache nor a group for each tile */
+    put_group(&b, pixel[0], pixel[1], pixel[2], pixel[3]);
+    const uint32_t size = end_file(&b);
+    const size_t stride = (size_t)width * 4U + 1U;
+    const size_t all = stride * height - 1U;
+    uint8_t *back = malloc(all);
+    CHECK(back != NULL);
+    memset(back, 99, all);
+    const tabella_options options = {.threads = 1, .memory = memory};
+    CHECK(tabella_read(b.bytes, size, &options, TABELLA_RGBA, back, stride) == TABELLA_OK);
+    for (size_t i = 0; i < all; ++i) {
+        const size_t x = i % stride;
+        CHECK(back[i] == ((x == stride - 1U) ? 99 : pixel[x % 4U]));
+    }
+    free(back);
+}
+
 /* A file that says it is large and ends with its first pixel. Its end has to be noticed before all pixels are read. */
 static void read_early_end(void) {
     static bits b;
     memset(&b, 0, sizeof b);
-    begin_file(&b, 8192);
+    begin_file(&b, 8192, 8192);
     put(&b, 0, 3); /* nothing was changed, and there is neither a cache nor a group for each tile */
     put(&b, 7U | 1U << 3U | 2U << 11U, 19); /* green is 1 or 2 */
     for (int i = 0; i < 4; ++i) {
@@ -175,7 +198,7 @@ static void read_empty_places(uint32_t seed) {
     };
     static bits b;
     memset(&b, 0, sizeof b);
-    begin_file(&b, SIDE);
+    begin_file(&b, SIDE, SIDE);
     put(&b, 0, 1);
     put(&b, 1U | 2U << 1U, 5); /* a cache of four places */
     put(&b, 0, 1);
@@ -247,6 +270,8 @@ int main(void) {
     drop_empty_groups();
     read_many_groups();
     read_early_end();
+    read_with_gaps(2048, 2048, 10 << 20); /* less than all pixels, which are 16 MiB */
+    read_with_gaps(16384, 1, 50000);
     uint8_t *p = malloc((size_t)WIDTH * HEIGHT * 4U);
     CHECK(p != NULL);
     for (uint32_t i = 0; i < WIDTH * HEIGHT; ++i) { /* slopes on the left, and on the right noise that comes again */

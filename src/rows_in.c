@@ -107,11 +107,11 @@ static tab_result read_directly(tab_rows *r) {
         paint.colours = colours;
     }
     const size_t row = (size_t)t->width * t->bytes;
-    if (t->stride == row) {
+    if (t->stride == row || t->height == 1U) {
         return read_whole_shared(r, &paint, t->pixels);
     }
     if (row * t->height > r->memory) {
-        return TAB_FULL;
+        return TAB_UNFIT; /* to restore from a window takes less */
     }
     uint8_t *packed = malloc(row * t->height);
     if (packed == NULL) {
