@@ -205,10 +205,82 @@ static void play_cut(WebPData file, size_t size) {
     free(exact);
 }
 
+/* Two frames of one pixel, the second laid over the first, and what is shown then. */
+typedef struct pair {
+    uint8_t under[4], over[4], shown[4];
+    bool is_denied; /* the header of the second one says that it has no alpha */
+} pair;
+
+static WebPData join_pair(const pair *p) {
+    WebPMux *mux = WebPMuxNew();
+    CHECK(mux != NULL);
+    for (uint32_t i = 0; i < 2U; ++i) {
+        const tabella_picture picture = {
+            .pixels = (i == 0U) ? p->under : p->over, .stride = 4, .width = 1, .height = 1, .layout = TABELLA_RGBA};
+        uint8_t *file = NULL;
+        size_t size = 0;
+        CHECK(tabella_write(&picture, NULL, &file, &size) == TABELLA_OK);
+        if (i == 1U && p->is_denied) {
+            file[24] &= 0xEFU;
+        }
+        const WebPMuxFrameInfo f = {
+            .bitstream = {.bytes = file, .size = size},
+            .duration = 10,
+            .id = WEBP_CHUNK_ANMF,
+            .blend_method = (i == 0U) ? WEBP_MUX_NO_BLEND : WEBP_MUX_BLEND,
+        };
+        CHECK(WebPMuxPushFrame(mux, &f, 1) == WEBP_MUX_OK);
+        tabella_free(file);
+    }
+    const WebPMuxAnimParams params = {.loop_count = 1};
+    CHECK(WebPMuxSetAnimationParams(mux, &params) == WEBP_MUX_OK);
+    WebPData file;
+    CHECK(WebPMuxAssemble(mux, &file) == WEBP_MUX_OK);
+    WebPMuxDelete(mux);
+    return file;
+}
+
+/*
+ * What the header promises where RFC 9649 says something else or leaves the rounding open. libwebp is asked as well, so
+ * that a later version which shows something else does not go unnoticed.
+ */
+static void show_pairs(void) {
+    static const pair pairs[] = {
+        {{255, 0, 0, 255}, {0, 0, 255, 0}, {255, 0, 0, 255}, false},
+        {{255, 0, 0, 255}, {0, 0, 255, 0}, {0, 0, 255, 0}, true}, /* takes the place of what was there */
+        {{19, 20, 21, 0}, {0, 0, 255, 0}, {19, 20, 21, 0}, false}, /* clear over clear changes nothing */
+        {{250, 250, 250, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}, false}, /* parts of less than 1 are dropped */
+        {{255, 255, 255, 255}, {255, 255, 255, 128}, {254, 254, 254, 255}, false},
+    };
+    for (uint32_t i = 0; i < sizeof pairs / sizeof *pairs; ++i) {
+        WebPData file = join_pair(&pairs[i]);
+        uint8_t mine[4];
+        tabella_shown shown;
+        tabella_player *player = NULL;
+        CHECK(tabella_player_open(file.bytes, file.size, NULL, TABELLA_RGBA, &player) == TABELLA_OK);
+        CHECK(tabella_player_next(player, mine, 4, &shown) == TABELLA_OK && memcmp(mine, pairs[i].under, 4) == 0);
+        CHECK(tabella_player_next(player, mine, 4, &shown) == TABELLA_OK && !shown.is_end);
+        CHECK(memcmp(mine, pairs[i].shown, 4) == 0);
+        tabella_player_close(player);
+        has_translucent = pairs[i].over[3] % 255U != 0U;
+        WebPAnimDecoderOptions options;
+        CHECK(WebPAnimDecoderOptionsInit(&options));
+        options.color_mode = MODE_RGBA;
+        WebPAnimDecoder *d = WebPAnimDecoderNew(&file, &options);
+        uint8_t *theirs = NULL;
+        int end = 0;
+        CHECK(d != NULL && WebPAnimDecoderGetNext(d, &theirs, &end) && WebPAnimDecoderGetNext(d, &theirs, &end));
+        CHECK(!is_judge() || memcmp(theirs, pairs[i].shown, 4) == 0);
+        WebPAnimDecoderDelete(d);
+        WebPDataClear(&file);
+    }
+}
+
 int main(int argc, char **argv) {
     const uint32_t first = argc > 1 ? (uint32_t)atoi(argv[1]) : 0;
     const uint32_t count = argc > 2 ? (uint32_t)atoi(argv[2]) : 1000;
     uint32_t frames = 0;
+    show_pairs();
     for (uint32_t n = first; n < first + count; ++n) {
         state = n * UINT64_C(0x9E3779B97F4A7C15) + 3U;
         const uint32_t width = 1U + any(SIDE);

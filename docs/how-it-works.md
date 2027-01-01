@@ -27,7 +27,7 @@ A frame of a WebP animation is a picture of its own that covers a rectangle of t
 
 ## Reading
 
-`container.c` finds the parts of a file, and no other part of the library looks at chunks. `player.c` lays the frames of an animation over each other on a canvas of its own and copies what changed to the caller. Where the format does not say how to round, it does as libwebp.
+`container.c` finds the parts of a file, and no other part of the library looks at chunks. `player.c` lays the frames of an animation over each other on a canvas of its own and copies what changed to the caller. It shows what libwebp shows, also where RFC 9649 says something else, as `tabella.h` lists.
 
 ### Lossless pictures
 
