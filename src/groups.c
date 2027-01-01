@@ -225,6 +225,35 @@ void tab_counts_add(tab_counts *to, const tab_counts *from, uint32_t greens) {
     }
 }
 
+static bool has_tokens(const tab_counts *c, uint32_t greens) {
+    for (uint32_t s = 0; s < greens; ++s) {
+        if (c->green[s] != 0U) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/*
+ * Joins groups without tokens to the first one with some. Readers take the highest group that a tile names for the last
+ * one, so that a group which no tile needs must not be written. Savings do not see to that: where a group has more
+ * than 2^30 bits, what an empty one costs is lost in rounding.
+ */
+static void drop_empty(joining *j, uint32_t *into) {
+    uint32_t first = 0;
+    while (first + 1U < j->groups && (j->gone[first] || !has_tokens(&j->c[first], j->greens))) {
+        first += 1U;
+    }
+    for (uint32_t g = 0; g < j->groups; ++g) {
+        if (!j->gone[g] && g != first && !has_tokens(&j->c[g], j->greens)) {
+            j->gone[g] = true;
+            for (uint32_t k = 0; k < j->groups; ++k) {
+                into[k] = (into[k] == g) ? first : into[k];
+            }
+        }
+    }
+}
+
 uint32_t tab_groups_join(tab_pool *pool, tab_counts *c, uint32_t groups, uint32_t greens, uint8_t *renamed) {
     joining j = {.c = c, .groups = groups, .greens = greens};
     uint32_t into[TAB_MOST_GROUPS];
@@ -258,6 +287,7 @@ uint32_t tab_groups_join(tab_pool *pool, tab_counts *c, uint32_t groups, uint32_
         own_task(&j, 0, first);
         tab_pool_run(pool, groups, renew_task, &j);
     }
+    drop_empty(&j, into);
     uint32_t left = 0;
     uint8_t name[TAB_MOST_GROUPS] = {0};
     for (uint32_t g = 0; g < groups; ++g) {

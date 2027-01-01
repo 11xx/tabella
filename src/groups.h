@@ -23,7 +23,10 @@ typedef struct tab_traits {
 /* Sorts tiles into groups that shall share their codes. Returns how many there are; 0 without memory. */
 uint32_t tab_groups_sort(tab_pool *pool, const tab_traits *traits, uint32_t tiles, uint8_t *group);
 
-/* Joins groups as long as that saves bits, and says what each is called then. Returns how many are left. */
+/*
+ * Joins groups as long as that saves bits, and says what each is called then. Returns how many are left, of which each
+ * has tokens.
+ */
 uint32_t tab_groups_join(tab_pool *pool, tab_counts *c, uint32_t groups, uint32_t greens, uint8_t *renamed);
 
 /* What each symbol costs in each group, in 1/8 of a bit. Symbols of all five codes follow each other. */

@@ -7,6 +7,8 @@
 #include <webp/encode.h>
 
 #include "check.h"
+#include "groups.h"
+#include "pool.h"
 #include "tabella.h"
 
 enum {
@@ -200,7 +202,49 @@ static void read_empty_places(uint32_t seed) {
     WebPFree(right);
 }
 
+/*
+ * A group that no tile needs must not stay, however much the others hold: a file with its codes at the end cannot be
+ * read. Here the others are those of 64 and more million pixels of noise, whose costs are far too large for a float to
+ * show what the codes of an empty group take.
+ */
+static void drop_empty_groups(void) {
+    enum { GROUPS = 5 };
+    tab_pool *pool = tab_pool_open(1);
+    tab_counts *c = calloc(GROUPS, sizeof *c);
+    CHECK(pool != NULL && c != NULL);
+    for (uint32_t full = 1; full < 1U << GROUPS; ++full) { /* a bit for each group that has tokens */
+        memset(c, 0, GROUPS * sizeof *c);
+        uint64_t before = 0;
+        for (uint32_t g = 0; g < GROUPS; ++g) {
+            for (uint32_t s = 0; s < 256U && (full >> g & 1U) != 0U; ++s) {
+                const uint32_t often = 1U << 18U;
+                c[g].green[s] = c[g].red[s] = c[g].blue[s] = c[g].alpha[s] = often + noise(g * 256U + s) % 1000U;
+                before += c[g].green[s];
+            }
+        }
+        uint8_t renamed[TAB_MOST_GROUPS];
+        const uint32_t left = tab_groups_join(pool, c, GROUPS, TAB_FIRST_CACHED, renamed);
+        CHECK(left >= 1U && left <= GROUPS);
+        uint64_t after = 0;
+        for (uint32_t g = 0; g < left; ++g) {
+            uint64_t tokens = 0;
+            for (uint32_t s = 0; s < 256U; ++s) {
+                tokens += c[g].green[s];
+            }
+            CHECK(tokens != 0U);
+            after += tokens;
+        }
+        CHECK(after == before);
+        for (uint32_t g = 0; g < GROUPS; ++g) {
+            CHECK(renamed[g] < left);
+        }
+    }
+    free(c);
+    tab_pool_close(pool);
+}
+
 int main(void) {
+    drop_empty_groups();
     read_many_groups();
     read_early_end();
     uint8_t *p = malloc((size_t)WIDTH * HEIGHT * 4U);
