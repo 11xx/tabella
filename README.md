@@ -25,14 +25,21 @@ The four large photographs took an average of 53 ms each to save with tabella an
 
 ## Install
 
+The library needs only a C11 compiler and GNU Make.
+
 ```sh
 make && make install
-make tool install-tool PAGELLA=../pagella
 ```
 
-You need a C11 compiler and GNU Make. Everything goes into `~/.local`. Set `PREFIX` to install somewhere else. On Linux, `make install-shared` adds the shared library.
+`PREFIX` defaults to `~/.local`. On Linux, `make install-shared` adds the shared library.
 
-For the command line tool, build [pagella](https://github.com/11xx/pagella) in `../pagella` first. The library itself doesn't need it.
+The command line tool converts PNG to WebP and back using [pagella](https://github.com/11xx/pagella), our PNG library.
+
+```sh
+git clone https://github.com/11xx/pagella ../pagella
+make -C ../pagella
+make tool install-tool PAGELLA=../pagella
+```
 
 Run `tabella logo.png` to get `logo.webp`, or `tabella photo.webp` to get `photo.png`. Animations stay animations, and colour profiles, Exif and XMP go both ways.
 
