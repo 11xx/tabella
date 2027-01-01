@@ -4,24 +4,24 @@ A fast lossless WebP library for photographs, drawings, logos and icons.
 
 To choose how to compress a photograph, tabella tries a few ways on small samples, taking in both the clear sky and the leaves on a tree. Every pixel comes back exactly, even the colour of a fully transparent one.
 
-## Smaller than libwebp at level 6, in a tenth of the time
+## Smaller than libwebp at level 6, in an eighth of the time
 
 <p align="center"><picture>
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/speed-narrow-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/images/speed-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/speed-dark.svg">
-  <img src="docs/images/speed-light.svg" width="840" alt="Average lossless WebP size and time to save and open. tabella takes 18.5 ms on eight threads or 29 ms on one for 172 kB. libwebp takes 55 ms for 593 kB at its fastest, 176 ms for 179 kB at level 6 and 3.3 seconds for 170 kB at level 9.">
+  <img src="docs/images/speed-light.svg" width="840" alt="Average lossless WebP size and time to save and open. tabella takes 32 ms on eight threads or 46 ms on one for 172 kB. libwebp takes 86 ms for 593 kB at its fastest, 273 ms for 179 kB at level 6 and 4.8 seconds for 170 kB at level 9.">
 </picture></p>
 
-On eight threads, tabella saved a picture and opened it again in 18.5 ms. Even on one, it took about half the time libwebp needed at its fastest setting. Only levels 8 and 9 of libwebp made smaller files, by less than 1%.
+On eight threads, tabella saved a picture and opened it again in 32 ms. Even on one, it took about half the time libwebp needed at its fastest setting. Only levels 8 and 9 of libwebp made smaller files, by less than 1%.
 
-These are geometric means over 25 screens, documents, maps, diagrams and photographs, each saved and opened in a fresh process.
+These are geometric means over 25 screens, documents, maps, diagrams and photographs, each saved and opened in a fresh process on a four-core Intel i7-6700.
 
 ## Pictures for the web
 
-On 52 pictures from the web, tabella took 4.2 ms to save a picture and 0.25 ms to open it on one thread. At level 6, libwebp took 17.9 and 0.48 ms. tabella's files were 2% smaller.
+On 52 pictures from the web, tabella took 5.4 ms to save a picture and 0.65 ms to open it on one thread. At level 6, libwebp took 25.6 and 1.1 ms. tabella's files were 1% smaller.
 
-For the four large photographs, the average time to save fell from 261 ms to 37, and the files were 3% smaller. If you can spare a little detail, lossy WebP makes much smaller photographs.
+For the four large photographs, the average time to save fell from 345 ms to 53, and the files were 3% smaller. If you can spare a little detail, lossy WebP makes much smaller photographs.
 
 ## Install
 

@@ -25,11 +25,11 @@ THEMES = {
 # Averages of 25 pictures that no part of the library was tuned on: size in kB, and the milliseconds to save and open
 # one, each call in a new process. The levels of a program are joined by a line; its usual one has the larger dot.
 OWN = "tabella"
-OWN_THREADS = ((172, 18.53), (172, 28.94))   # on 8 threads, on one thread
+OWN_THREADS = ((172, 32.1), (172, 45.7))   # on 8 threads, on one thread
 PROGRAMS = [   # name, the usual level, all levels, which one carries the name, and where it stands: wide, narrow
-    ("libwebp", 6, [(593, 54.67), (264, 80.82), (249, 120.99), (200, 146.69), (200, 152.03), (200, 159.24),
-                    (179, 175.51), (173, 205.14), (171, 296.59), (170, 3311.22)], 0, (12, 5, "start"), (12, 5, "start")),
-    ("zenwebp", 1, [(295, 50.66), (179, 172.17)], 0, (-12, 5, "end"), (-11, 5, "end")),
+    ("libwebp", 6, [(593, 85.9), (264, 136.0), (249, 191.4), (200, 232.8), (200, 239.2), (200, 245.5),
+                    (179, 272.7), (173, 323.5), (171, 445.6), (170, 4815.3)], 0, (12, 5, "start"), (12, 5, "start")),
+    ("zenwebp", 1, [(295, 91.4), (179, 269.1)], 0, (-12, 5, "end"), (-11, 5, "end")),
 ]
 SIZES = range(0, 601, 200)
 TIMES = (10, 5000)
